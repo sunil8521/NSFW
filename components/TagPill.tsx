@@ -11,13 +11,14 @@ export function TagPill({
   return (
     <Link
       href={`/tags/${slugify(tag)}`}
-      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors duration-200 ${
+      className={`inline-flex items-center px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[11px] sm:text-xs font-medium transition-colors duration-150 ${
         active
-          ? "bg-accent text-white"
-          : "bg-[#1a1a1a] text-[#a3a3a3] hover:bg-[#262626] hover:text-white border border-[#262626]"
+          ? "bg-accent text-white shadow-sm"
+          : "bg-[#1a1a1a] text-zinc-200 hover:bg-[#242424] hover:text-white border border-[#2d2d2d]"
       }`}
     >
-      # {tag}
+      <span className="text-zinc-400 mr-1">#</span>
+      {tag}
     </Link>
   );
 }

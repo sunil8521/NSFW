@@ -4,27 +4,8 @@ import { useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import {
-  X,
-  Compass,
-  TrendingUp,
-  Flame,
-  Heart,
-  Users,
-  User,
-  Video,
-  Camera,
-  Crown,
-  Globe,
-  Sparkles,
-  Bookmark,
-  ShieldCheck,
-  LogIn,
-  LogOut,
-  ShieldAlert,
-} from "lucide-react";
+import { X, LogIn, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import SearchBar from "./SearchBar";
 
 interface MobileNavigationProps {
   isOpen: boolean;
@@ -32,16 +13,16 @@ interface MobileNavigationProps {
 }
 
 const CATEGORIES = [
-  { label: "Trending", href: "/category/trending", icon: TrendingUp },
-  { label: "Desi", href: "/category/desi", icon: Flame },
-  { label: "Babe", href: "/category/babe", icon: Heart },
-  { label: "Couple", href: "/category/couple", icon: Users },
-  { label: "Solo", href: "/category/solo", icon: User },
-  { label: "Webcam", href: "/category/webcam", icon: Video },
-  { label: "Amateur", href: "/category/amateur", icon: Camera },
-  { label: "MILF", href: "/category/milf", icon: Crown },
-  { label: "Asian", href: "/category/asian", icon: Globe },
-  { label: "Big Boobs", href: "/category/big-boobs", icon: Sparkles },
+  { label: "Trending", href: "/category/trending" },
+  { label: "Desi", href: "/category/desi" },
+  { label: "Babe", href: "/category/babe" },
+  { label: "Couple", href: "/category/couple" },
+  { label: "Solo", href: "/category/solo" },
+  { label: "Webcam", href: "/category/webcam" },
+  { label: "Amateur", href: "/category/amateur" },
+  { label: "MILF", href: "/category/milf" },
+  { label: "Asian", href: "/category/asian" },
+  { label: "Big Boobs", href: "/category/big-boobs" },
 ];
 
 export default function MobileNavigation({
@@ -82,18 +63,10 @@ export default function MobileNavigation({
       {/* Drawer */}
       <div className="fixed inset-y-0 right-0 max-w-xs w-full bg-[#0d0d0d] border-l border-[#222] shadow-2xl flex flex-col z-10 animate-in slide-in-from-right duration-300">
         {/* Top Bar */}
-        <div className="p-4 border-b border-[#1c1c1c] flex items-center justify-between gap-3">
-          <Link href="/" onClick={onClose} className="inline-block">
-            <div className="relative h-10 w-32">
-              <Image
-                src="/logo.png"
-                alt="DesiHotPic"
-                fill
-                priority
-                className="object-contain object-left"
-              />
-            </div>
-          </Link>
+        <div className="p-4 border-b border-[#1c1c1c] flex items-center justify-between">
+          <span className="text-xs font-semibold tracking-wider uppercase text-zinc-400">
+            Menu
+          </span>
           <button
             onClick={onClose}
             className="p-2 rounded-xl bg-[#141414] hover:bg-[#1f1f1f] border border-[#262626] text-zinc-400 hover:text-white transition-colors"
@@ -103,11 +76,6 @@ export default function MobileNavigation({
           </button>
         </div>
 
-        {/* Search */}
-        <div className="p-4 border-b border-[#1c1c1c]">
-          <SearchBar size="sm" placeholder="Search DesiHotPic..." />
-        </div>
-
         {/* Scrollable Navigation Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-6">
           {/* Main Links */}
@@ -115,96 +83,39 @@ export default function MobileNavigation({
             <Link
               href="/"
               onClick={onClose}
-              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+              className={`block px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                 pathname === "/"
                   ? "bg-accent text-white"
-                  : "text-zinc-300 hover:bg-[#161616] hover:text-white"
+                  : "bg-[#141414] text-zinc-300 hover:bg-[#1a1a1a] hover:text-white border border-[#222]"
               }`}
             >
-              <Compass className="w-4 h-4" />
-              <span>Explore Home</span>
+              Home
             </Link>
-
-            <Link
-              href="/saved"
-              onClick={onClose}
-              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
-                pathname === "/saved"
-                  ? "bg-accent text-white"
-                  : "text-zinc-300 hover:bg-[#161616] hover:text-white"
-              }`}
-            >
-              <Bookmark className="w-4 h-4 text-accent" />
-              <span>Saved Bookmarks</span>
-            </Link>
-
-            {/* Admin Link if authorized */}
-            {((session?.user as any)?.u === 1 ||
-              session?.user?.email === "sunilmaharana.0x@gmail.com") && (
-              <Link
-                href="/admin"
-                onClick={onClose}
-                className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-accent bg-accent/15 border border-accent/25 hover:bg-accent/25 transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4 text-accent" />
-                <span>Admin Dashboard</span>
-              </Link>
-            )}
           </div>
 
           {/* Categories Section */}
           <div className="space-y-2">
-            <div className="text-[10px] uppercase font-mono font-bold tracking-wider text-zinc-500 px-3">
+            <div className="text-[10px] uppercase font-mono font-bold tracking-wider text-zinc-500 px-1">
               Categories
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {CATEGORIES.map((cat) => {
-                const Icon = cat.icon;
                 const isActive = pathname === cat.href;
                 return (
                   <Link
                     key={cat.href}
                     href={cat.href}
                     onClick={onClose}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+                    className={`px-3 py-2.5 rounded-xl text-xs font-medium text-center transition-colors truncate ${
                       isActive
-                        ? "bg-accent text-white shadow-sm font-semibold"
-                        : "bg-[#141414] hover:bg-[#1c1c1c] text-zinc-300 hover:text-white border border-[#222]"
+                        ? "bg-accent text-white font-semibold shadow-sm"
+                        : "bg-[#141414] hover:bg-[#1a1a1a] text-zinc-300 hover:text-white border border-[#222]"
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                    <span className="truncate">{cat.label}</span>
+                    {cat.label}
                   </Link>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Compliance & Safety Links */}
-          <div className="space-y-2 pt-2 border-t border-[#1c1c1c]">
-            <div className="text-[10px] uppercase font-mono font-bold tracking-wider text-zinc-500 px-3 flex items-center gap-1.5">
-              <ShieldAlert className="w-3 h-3 text-accent" />
-              <span>Compliance &amp; 18+</span>
-            </div>
-            <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-zinc-400 px-3">
-              <Link href="/dmca" onClick={onClose} className="hover:text-white py-1">
-                DMCA Notice
-              </Link>
-              <Link href="/2257" onClick={onClose} className="hover:text-white py-1">
-                18 U.S.C. 2257
-              </Link>
-              <Link href="/terms" onClick={onClose} className="hover:text-white py-1">
-                Terms of Service
-              </Link>
-              <Link href="/privacy" onClick={onClose} className="hover:text-white py-1">
-                Privacy Policy
-              </Link>
-              <Link href="/takedown" onClick={onClose} className="hover:text-white py-1">
-                Content Removal
-              </Link>
-              <Link href="/age-verification" onClick={onClose} className="hover:text-white py-1">
-                Age Verification
-              </Link>
             </div>
           </div>
         </div>

@@ -1,14 +1,16 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/dal";
 import { dbService } from "@/lib/db";
-import type { Post, VideoLink } from "@/types/post";
+import { resolveVideoThumbnailUrl } from "@/lib/video-thumbnail";
+import type { VideoLink } from "@/types/post";
 
 export interface AdminPostInput {
   title: string;
   category: string;
   tags: string[];
+  thumbnailUrl?: string;
   imageLinks: string[];
   videoLinks: {
     label: string;
@@ -29,89 +31,28 @@ function slugify(text: string): string {
     .slice(0, 50);
 }
 
-export async function createPostAction(input: AdminPostInput) {
-  const session = await requireAdmin();
-
-  // Validate title
-  const title = input.title?.trim();
-  if (!title) {
-    throw new Error("Title is required");
-  }
-
-  // Validate category
-  const category = input.category?.trim();
-  if (!category) {
-    throw new Error("Category is required");
-  }
-
-  // Validate tags (max 7)
-  const validTags = (input.tags || [])
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-  if (validTags.length > 7) {
-    throw new Error("Maximum 7 tags are allowed");
-  }
-
-  // Validate image links
-  const imageLinks = (input.imageLinks || [])
-    .map((url) => url.trim())
-    .filter((url) => url.length > 0);
-  if (imageLinks.length === 0) {
-    throw new Error("At least one image link is required");
-  }
-
-  // Video links
-  const validVideoLinks: VideoLink[] = (input.videoLinks || [])
-    .filter((v) => v.url && v.url.trim().length > 0)
-    .map((v, i) => ({
-      label: v.label?.trim() || `Server ${i + 1}`,
-      url: v.url.trim(),
-      provider: v.provider?.trim() || "streamtape",
-    }));
-
-  // Auto defaults
-  const uploader =
-    input.uploader?.trim() ||
-    session.user.name ||
-    session.user.email.split("@")[0];
-  const uploadDate = input.uploadDate?.trim() || new Date().toISOString();
-  const baseSlug = slugify(title);
-  const id = `post_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-
-  const newPostData = {
-    id,
-    title,
-    slug: baseSlug,
-    description: input.description?.trim() || "",
-    category,
-    tags: validTags,
-    uploader,
-    uploadDate,
-    thumbnailUrl: imageLinks[0],
-    images: imageLinks,
-    videoLinks: validVideoLinks,
-    stats: {
-      views: 0,
-      likes: 0,
-      comments: 0,
-      photoCount: imageLinks.length,
-      videoCount: validVideoLinks.length,
-    },
-  };
-
-  const created = await dbService.createPost(newPostData);
-
-  revalidatePath("/");
-  revalidatePath("/admin");
-  revalidatePath("/admin/posts");
-  revalidatePath(`/category/${category}`);
-
-  return { success: true, post: created };
+// ─── ADMIN DATA FETCHING ACTIONS (FOR TANSTACK QUERY) ─────────
+export async function getAdminStatsAction() {
+  await requireAdmin();
+  return dbService.getAdminStats();
 }
 
-export async function updatePostAction(id: string, input: AdminPostInput) {
-  const session = await requireAdmin();
+export async function getAdminPostsAction() {
+  await requireAdmin();
+  return dbService.getAllPosts();
+}
 
+export async function getAdminVideosAction() {
+  await requireAdmin();
+  return dbService.getUploadedVideos();
+}
+
+export async function getAdminImagesAction() {
+  await requireAdmin();
+  return dbService.getUploadedImages();
+}
+
+async function validateAndNormalizePostInput(input: AdminPostInput) {
   const title = input.title?.trim();
   if (!title) {
     throw new Error("Title is required");
@@ -125,17 +66,16 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
   const validTags = (input.tags || [])
     .map((t) => t.trim())
     .filter((t) => t.length > 0);
+  if (validTags.length === 0) {
+    throw new Error("At least 1 tag is required");
+  }
   if (validTags.length > 7) {
     throw new Error("Maximum 7 tags are allowed");
   }
 
-  const imageLinks = (input.imageLinks || [])
+  const rawImages = (input.imageLinks || [])
     .map((url) => url.trim())
     .filter((url) => url.length > 0);
-  if (imageLinks.length === 0) {
-    throw new Error("At least one image link is required");
-  }
-
   const validVideoLinks: VideoLink[] = (input.videoLinks || [])
     .filter((v) => v.url && v.url.trim().length > 0)
     .map((v, i) => ({
@@ -144,26 +84,91 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
       provider: v.provider?.trim() || "streamtape",
     }));
 
-  const updated = await dbService.updatePost(id, {
+  if (rawImages.length === 0 && validVideoLinks.length === 0) {
+    throw new Error("Please provide at least one image or video");
+  }
+
+  // Thumbnail priority: explicit user choice -> 1st gallery image -> video host splash frame
+  const explicitThumbnail = input.thumbnailUrl?.trim() || "";
+  let thumbnailUrl = explicitThumbnail || rawImages[0] || "";
+  if (!thumbnailUrl && validVideoLinks.length > 0) {
+    thumbnailUrl = await resolveVideoThumbnailUrl(validVideoLinks);
+  }
+
+  return {
     title,
     slug: slugify(title),
     description: input.description?.trim() || "",
     category,
     tags: validTags,
-    thumbnailUrl: imageLinks[0],
-    images: imageLinks,
+    thumbnailUrl,
+    images: rawImages,
     videoLinks: validVideoLinks,
+  };
+}
+
+// ─── ADMIN MUTATIONS ──────────────────────────────────────────
+export async function createPostAction(input: AdminPostInput) {
+  const session = await requireAdmin();
+  const normalized = await validateAndNormalizePostInput(input);
+
+  // Auto defaults strictly from authenticated admin session & server timestamp
+  const uploader =
+    session.user.name ||
+    session.user.email.split("@")[0];
+  const uploadDate = new Date().toISOString();
+
+  const created = await dbService.createPost({
+    ...normalized,
+    uploader,
+    uploaderUser: session.user.id,
+    uploadDate,
+    stats: {
+      views: 0,
+      likes: 0,
+      comments: 0,
+      photoCount: normalized.images.length,
+      videoCount: normalized.videoLinks.length,
+    },
   });
+
+  // Next.js 16 cache invalidation (read-your-own-writes)
+  updateTag("posts");
+  updateTag("admin-posts");
+  updateTag("admin-stats");
+  updateTag(`post:${created.id}`);
+  updateTag(`category:${normalized.category}`);
+
+  revalidatePath("/");
+  revalidatePath("/admin");
+  revalidatePath("/admin/posts");
+  revalidatePath(`/category/${normalized.category}`);
+
+  return { success: true, post: created };
+}
+
+export async function updatePostAction(id: string, input: AdminPostInput) {
+  await requireAdmin();
+  const normalized = await validateAndNormalizePostInput(input);
+
+  const updated = await dbService.updatePost(id, normalized);
 
   if (!updated) {
     throw new Error("Post not found");
   }
 
+  // Next.js 16 cache invalidation
+  updateTag("posts");
+  updateTag("admin-posts");
+  updateTag("admin-stats");
+  updateTag(`post:${id}`);
+  updateTag(`category:${normalized.category}`);
+
   revalidatePath("/");
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
   revalidatePath(`/post/${id}`);
-  revalidatePath(`/category/${category}`);
+  revalidatePath(`/category/${normalized.category}`);
 
   return { success: true, post: updated };
 }
@@ -175,6 +180,12 @@ export async function deletePostAction(id: string) {
   if (!success) {
     throw new Error("Post could not be deleted or does not exist");
   }
+
+  // Next.js 16 cache invalidation
+  updateTag("posts");
+  updateTag("admin-posts");
+  updateTag("admin-stats");
+  updateTag(`post:${id}`);
 
   revalidatePath("/");
   revalidatePath("/admin");

@@ -1,5 +1,21 @@
-import { mongoDb } from "./mongodb";
+import { Types } from "mongoose";
 import type { Post } from "@/types/post";
+import { connectMongoose } from "./mongoose";
+import {
+  CommentModel,
+  LikeModel,
+  PostModel,
+  PostViewModel,
+  SavedPostModel,
+  UploadedImageModel,
+  UploadedVideoModel,
+  UserModel,
+  type CommentDocument,
+  type PopulatedUserRef,
+  type PostDocument,
+  type UploadedImageDocument,
+  type UploadedVideoDocument,
+} from "@/models";
 
 export interface CommentItem {
   id: string;
@@ -25,326 +41,309 @@ export interface LikeItem {
   createdAt: string;
 }
 
-export interface UploadedVideoItem {
-  id: string;
-  title: string;
-  originalName: string;
-  size?: number;
-  streamtape: {
-    fileId: string;
-    watchUrl: string;
-    embedUrl: string;
-  };
-  vidara: {
-    filecode: string;
-    watchUrl: string;
-    embedUrl: string;
-  };
-  createdAt: string;
+export type UploadedVideoItem = UploadedVideoDocument;
+export type UploadedImageItem = UploadedImageDocument;
+
+export interface PaginatedPostsResult {
+  posts: Post[];
+  total: number;
+  totalPages: number;
+  currentPage: number;
 }
 
-export interface UploadedImageItem {
-  id: string;
-  title: string;
-  originalName: string;
-  size?: number;
-  mimeType?: string;
-  code: string;
-  pageUrl: string;
-  directUrl: string;
-  thumbnailUrl: string;
-  alternateUrls?: Record<string, string>;
-  createdAt: string;
+export interface CreatePostInput extends Omit<Post, "id" | "stats"> {
+  id?: string;
+  uploaderUser?: string;
+  stats?: Partial<Post["stats"]>;
 }
 
-let initialized = false;
-async function ensureInit() {
-  if (initialized) return;
-  try {
-    // Indexes
-    await Promise.all([
-      mongoDb.collection("comments").createIndex({ postId: 1, createdAt: -1 }),
-      mongoDb.collection("saved_posts").createIndex({ userId: 1, postId: 1 }, { unique: true }),
-      mongoDb.collection("likes").createIndex({ userId: 1, postId: 1 }, { unique: true }),
-      mongoDb.collection("posts").createIndex({ id: 1 }, { unique: true }),
-      mongoDb.collection("posts").createIndex({ category: 1 }),
-      mongoDb.collection("posts").createIndex({ tags: 1 }),
-      mongoDb.collection("posts").createIndex({ "stats.views": -1 }),
-      mongoDb.collection("posts").createIndex({ "stats.likes": -1 }),
-      mongoDb.collection("posts").createIndex({ uploadDate: -1 }),
-      mongoDb.collection("uploaded_videos").createIndex({ createdAt: -1 }),
-      mongoDb.collection("uploaded_images").createIndex({ createdAt: -1 }),
-    ]);
+type PostFilter = Record<string, unknown>;
+type PostSort = Record<string, 1 | -1>;
 
-    initialized = true;
-  } catch (err) {
-    // Indexes might already exist
-    initialized = true;
+function toObjectId(id: string): Types.ObjectId | null {
+  if (!id || !/^[0-9a-fA-F]{24}$/.test(id) || !Types.ObjectId.isValid(id)) {
+    return null;
   }
+  return new Types.ObjectId(id);
+}
+
+function isPopulatedRef(
+  val: unknown,
+): val is { _id: Types.ObjectId; name?: string; image?: string | null } {
+  return Boolean(
+    val && typeof val === "object" && "_id" in val && !("_bsontype" in val),
+  );
+}
+
+function serializePost(doc: PostDocument): Post {
+  const populatedAuthor = isPopulatedRef(doc.uploaderUser)
+    ? doc.uploaderUser
+    : null;
+
+  return {
+    id: doc._id.toString(),
+    title: doc.title,
+    slug: doc.slug,
+    ...(doc.description !== undefined ? { description: doc.description } : {}),
+    category: doc.category,
+    tags: doc.tags ?? [],
+    uploader: populatedAuthor?.name || doc.uploader,
+    uploadDate: doc.uploadDate,
+    thumbnailUrl: doc.thumbnailUrl ?? "",
+    images: doc.images ?? [],
+    videoLinks: (doc.videoLinks ?? []).map((v) => ({
+      label: v.label,
+      url: v.url,
+      provider: v.provider,
+    })),
+    stats: {
+      views: doc.stats?.views ?? 0,
+      likes: doc.stats?.likes ?? 0,
+      comments: doc.stats?.comments ?? 0,
+      photoCount: doc.stats?.photoCount ?? 0,
+      videoCount: doc.stats?.videoCount ?? 0,
+    },
+  };
+}
+
+function serializeComment(
+  doc: CommentDocument,
+  fallbackName = "Anonymous",
+  fallbackImage: string | null = null,
+): CommentItem {
+  const populatedUser = isPopulatedRef(doc.user)
+    ? (doc.user as PopulatedUserRef)
+    : null;
+
+  return {
+    id: doc._id.toString(),
+    postId: doc.post.toString(),
+    userId: populatedUser ? populatedUser._id.toString() : doc.user.toString(),
+    userName: populatedUser?.name || fallbackName,
+    userImage:
+      populatedUser && populatedUser.image !== undefined
+        ? populatedUser.image
+        : fallbackImage,
+    content: doc.content,
+    createdAt: doc.createdAt,
+  };
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildSearchFilter(query: string): PostFilter {
+  const regex = new RegExp(escapeRegex(query), "i");
+  return {
+    $or: [
+      { title: { $regex: regex } },
+      { description: { $regex: regex } },
+      { tags: { $in: [regex] } },
+      { category: { $regex: regex } },
+    ],
+  };
+}
+
+async function queryPaginatedPosts(
+  filter: PostFilter,
+  sort: PostSort,
+  page = 1,
+  pageSize = 12,
+): Promise<PaginatedPostsResult> {
+  await connectMongoose();
+  const safePageSize = Math.min(Math.max(1, pageSize), 48);
+  const total = await PostModel.countDocuments(filter);
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const validPage = Math.max(1, Math.min(page, totalPages));
+  const skip = (validPage - 1) * safePageSize;
+
+  const docs = await PostModel.find(filter)
+    .sort(sort)
+    .skip(skip)
+    .limit(safePageSize)
+    .populate("uploaderUser", "name")
+    .lean<PostDocument[]>();
+
+  return {
+    posts: docs.map(serializePost),
+    total,
+    totalPages,
+    currentPage: validPage,
+  };
 }
 
 export const dbService = {
   // ─── POSTS QUERIES ─────────────────────────────────
   async getAllPosts(): Promise<Post[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("posts")
-      .find({})
+    await connectMongoose();
+    const docs = await PostModel.find({})
       .sort({ uploadDate: -1 })
-      .toArray();
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    return docs.map(serializePost);
   },
 
   async getPaginatedPosts(
     page = 1,
-    pageSize = 12
-  ): Promise<{
-    posts: Post[];
-    total: number;
-    totalPages: number;
-    currentPage: number;
-  }> {
-    await ensureInit();
-    const total = await mongoDb.collection("posts").countDocuments();
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const validPage = Math.max(1, Math.min(page, totalPages));
-    const skip = (validPage - 1) * pageSize;
-
-    const docs = await mongoDb
-      .collection("posts")
-      .find({})
-      .sort({ uploadDate: -1 })
-      .skip(skip)
-      .limit(pageSize)
-      .toArray();
-
-    return {
-      posts: docs.map(({ _id, ...rest }: any) => rest as Post),
-      total,
-      totalPages,
-      currentPage: validPage,
-    };
+    pageSize = 12,
+  ): Promise<PaginatedPostsResult> {
+    return queryPaginatedPosts({}, { uploadDate: -1 }, page, pageSize);
   },
 
   async getTrendingPosts(limit = 10): Promise<Post[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("posts")
-      .find({})
+    await connectMongoose();
+    const docs = await PostModel.find({})
       .sort({ "stats.likes": -1, uploadDate: -1 })
       .limit(limit)
-      .toArray();
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    return docs.map(serializePost);
   },
 
   async getMostViewedPosts(limit = 10): Promise<Post[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("posts")
-      .find({})
+    await connectMongoose();
+    const docs = await PostModel.find({})
       .sort({ "stats.views": -1, uploadDate: -1 })
       .limit(limit)
-      .toArray();
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    return docs.map(serializePost);
   },
 
   async getPostById(id: string): Promise<Post | null> {
-    await ensureInit();
-    const doc = await mongoDb.collection("posts").findOne({ id });
-    if (!doc) return null;
-    const { _id, ...rest } = doc as any;
-    return rest as Post;
+    const postObjectId = toObjectId(id);
+    if (!postObjectId) return null;
+
+    await connectMongoose();
+    const doc = await PostModel.findById(postObjectId)
+      .populate("uploaderUser", "name")
+      .lean<PostDocument | null>();
+
+    return doc ? serializePost(doc) : null;
   },
 
   async getPostsByCategory(categorySlug: string): Promise<Post[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("posts")
-      .find({ category: categorySlug })
+    await connectMongoose();
+    const docs = await PostModel.find({ category: categorySlug })
       .sort({ uploadDate: -1 })
-      .toArray();
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    return docs.map(serializePost);
   },
 
   async getPaginatedPostsByCategory(
     categorySlug: string,
     page = 1,
-    pageSize = 12
-  ): Promise<{
-    posts: Post[];
-    total: number;
-    totalPages: number;
-    currentPage: number;
-  }> {
-    await ensureInit();
+    pageSize = 12,
+  ): Promise<PaginatedPostsResult> {
     const isTrending = categorySlug === "trending";
-    const query = isTrending ? {} : { category: categorySlug };
-    const sort: any = isTrending
+    const filter: PostFilter = isTrending ? {} : { category: categorySlug };
+    const sort: PostSort = isTrending
       ? { "stats.likes": -1, uploadDate: -1 }
       : { uploadDate: -1 };
 
-    const total = await mongoDb.collection("posts").countDocuments(query);
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const validPage = Math.max(1, Math.min(page, totalPages));
-    const skip = (validPage - 1) * pageSize;
-
-    const docs = await mongoDb
-      .collection("posts")
-      .find(query)
-      .sort(sort)
-      .skip(skip)
-      .limit(pageSize)
-      .toArray();
-
-    return {
-      posts: docs.map(({ _id, ...rest }: any) => rest as Post),
-      total,
-      totalPages,
-      currentPage: validPage,
-    };
+    return queryPaginatedPosts(filter, sort, page, pageSize);
   },
 
   async getPostsByTag(tag: string): Promise<Post[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("posts")
-      .find({ tags: tag })
+    await connectMongoose();
+    const docs = await PostModel.find({ tags: tag })
       .sort({ uploadDate: -1 })
-      .toArray();
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    return docs.map(serializePost);
   },
 
   async getPaginatedPostsByTag(
     tag: string,
     page = 1,
-    pageSize = 12
-  ): Promise<{
-    posts: Post[];
-    total: number;
-    totalPages: number;
-    currentPage: number;
-  }> {
-    await ensureInit();
-    const regex = new RegExp(`^${tag.replace(/-/g, "[- ]?")}$`, "i");
-    const query = { tags: { $regex: regex } };
-
-    const total = await mongoDb.collection("posts").countDocuments(query);
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const validPage = Math.max(1, Math.min(page, totalPages));
-    const skip = (validPage - 1) * pageSize;
-
-    const docs = await mongoDb
-      .collection("posts")
-      .find(query)
-      .sort({ uploadDate: -1 })
-      .skip(skip)
-      .limit(pageSize)
-      .toArray();
-
-    return {
-      posts: docs.map(({ _id, ...rest }: any) => rest as Post),
-      total,
-      totalPages,
-      currentPage: validPage,
-    };
+    pageSize = 12,
+  ): Promise<PaginatedPostsResult> {
+    const escaped = escapeRegex(tag).replace(/-/g, "[- ]?");
+    const regex = new RegExp(`^${escaped}$`, "i");
+    return queryPaginatedPosts(
+      { tags: { $regex: regex } },
+      { uploadDate: -1 },
+      page,
+      pageSize,
+    );
   },
 
   async searchPosts(query: string): Promise<Post[]> {
-    await ensureInit();
+    await connectMongoose();
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) return [];
 
-    const regex = new RegExp(trimmed, "i");
-    const docs = await mongoDb
-      .collection("posts")
-      .find({
-        $or: [
-          { title: { $regex: regex } },
-          { description: { $regex: regex } },
-          { tags: { $in: [regex] } },
-          { category: { $regex: regex } },
-        ],
-      })
+    const docs = await PostModel.find(buildSearchFilter(trimmed))
       .sort({ uploadDate: -1 })
-      .toArray();
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    return docs.map(serializePost);
   },
 
   async getPaginatedSearchPosts(
     searchQuery: string,
     page = 1,
-    pageSize = 12
-  ): Promise<{
-    posts: Post[];
-    total: number;
-    totalPages: number;
-    currentPage: number;
-  }> {
-    await ensureInit();
+    pageSize = 12,
+  ): Promise<PaginatedPostsResult> {
+    await connectMongoose();
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       return { posts: [], total: 0, totalPages: 1, currentPage: 1 };
     }
 
-    const regex = new RegExp(trimmed, "i");
-    const mongoQuery = {
-      $or: [
-        { title: { $regex: regex } },
-        { description: { $regex: regex } },
-        { tags: { $in: [regex] } },
-        { category: { $regex: regex } },
-      ],
-    };
-
-    const total = await mongoDb.collection("posts").countDocuments(mongoQuery);
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const validPage = Math.max(1, Math.min(page, totalPages));
-    const skip = (validPage - 1) * pageSize;
-
-    const docs = await mongoDb
-      .collection("posts")
-      .find(mongoQuery)
-      .sort({ uploadDate: -1 })
-      .skip(skip)
-      .limit(pageSize)
-      .toArray();
-
-    return {
-      posts: docs.map(({ _id, ...rest }: any) => rest as Post),
-      total,
-      totalPages,
-      currentPage: validPage,
-    };
+    return queryPaginatedPosts(
+      buildSearchFilter(trimmed),
+      { uploadDate: -1 },
+      page,
+      pageSize,
+    );
   },
 
   async getRelatedPosts(currentPost: Post, limit = 8): Promise<Post[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("posts")
-      .find({
-        id: { $ne: currentPost.id },
-        $or: [
-          { category: currentPost.category },
-          { tags: { $in: currentPost.tags } },
-        ],
-      })
-      .limit(limit)
-      .toArray();
+    const postObjectId = toObjectId(currentPost.id);
+    await connectMongoose();
 
-    return docs.map(({ _id, ...rest }: any) => rest as Post);
+    const docs = await PostModel.find({
+      ...(postObjectId ? { _id: { $ne: postObjectId } } : {}),
+      $or: [
+        { category: currentPost.category },
+        { tags: { $in: currentPost.tags } },
+      ],
+    })
+      .limit(limit)
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
+
+    return docs.map(serializePost);
   },
 
   // ─── POST MUTATIONS (ADMIN) ───────────────────────
-  async createPost(postData: Omit<Post, "stats"> & { stats?: Partial<Post["stats"]> }): Promise<Post> {
-    await ensureInit();
-    const post: Post = {
-      ...postData,
+  async createPost(postData: CreatePostInput): Promise<Post> {
+    await connectMongoose();
+    const uploaderUserId = postData.uploaderUser
+      ? toObjectId(postData.uploaderUser)
+      : null;
+
+    const created = await PostModel.create({
+      title: postData.title,
+      slug: postData.slug,
+      description: postData.description,
+      category: postData.category,
+      tags: postData.tags,
+      uploader: postData.uploader,
+      ...(uploaderUserId ? { uploaderUser: uploaderUserId } : {}),
+      uploadDate: postData.uploadDate,
+      thumbnailUrl: postData.thumbnailUrl,
+      images: postData.images,
+      videoLinks: postData.videoLinks,
       stats: {
         views: postData.stats?.views ?? 0,
         likes: postData.stats?.likes ?? 0,
@@ -352,72 +351,181 @@ export const dbService = {
         photoCount: postData.images?.length ?? 0,
         videoCount: postData.videoLinks?.length ?? 0,
       },
-    };
+      createdAt: new Date().toISOString(),
+    });
 
-    await mongoDb.collection("posts").insertOne({ ...post, createdAt: new Date().toISOString() });
-    return post;
+    if (uploaderUserId) {
+      await created.populate("uploaderUser", "name");
+    }
+
+    return serializePost(created.toObject() as PostDocument);
   },
 
   async updatePost(id: string, postData: Partial<Post>): Promise<Post | null> {
-    await ensureInit();
+    const postObjectId = toObjectId(id);
+    if (!postObjectId) return null;
+
+    await connectMongoose();
     const current = await this.getPostById(id);
     if (!current) return null;
 
-    const updated: Post = {
-      ...current,
-      ...postData,
-      stats: {
-        ...current.stats,
-        ...(postData.stats || {}),
-        photoCount: postData.images ? postData.images.length : current.stats.photoCount,
-        videoCount: postData.videoLinks ? postData.videoLinks.length : current.stats.videoCount,
-      },
+    const updatedStats = {
+      ...current.stats,
+      ...(postData.stats || {}),
+      photoCount: postData.images
+        ? postData.images.length
+        : current.stats.photoCount,
+      videoCount: postData.videoLinks
+        ? postData.videoLinks.length
+        : current.stats.videoCount,
     };
 
-    await mongoDb.collection("posts").updateOne(
-      { id },
-      { $set: { ...updated, updatedAt: new Date().toISOString() } }
-    );
+    const { id: _ignoredId, ...fields } = postData;
+    const updatedDoc = await PostModel.findByIdAndUpdate(
+      postObjectId,
+      {
+        $set: {
+          ...fields,
+          stats: updatedStats,
+          updatedAt: new Date().toISOString(),
+        },
+      },
+      { returnDocument: "after" },
+    )
+      .populate("uploaderUser", "name")
+      .lean<PostDocument | null>();
 
-    return updated;
+    return updatedDoc ? serializePost(updatedDoc) : null;
   },
 
   async deletePost(id: string): Promise<boolean> {
-    await ensureInit();
-    const res = await mongoDb.collection("posts").deleteOne({ id });
+    const postObjectId = toObjectId(id);
+    if (!postObjectId) return false;
+
+    await connectMongoose();
+    const res = await PostModel.deleteOne({ _id: postObjectId });
     if (res.deletedCount > 0) {
-      // Also cleanup associated likes, comments, and saves
       await Promise.all([
-        mongoDb.collection("likes").deleteMany({ postId: id }),
-        mongoDb.collection("comments").deleteMany({ postId: id }),
-        mongoDb.collection("saved_posts").deleteMany({ postId: id }),
+        LikeModel.deleteMany({ post: postObjectId }),
+        CommentModel.deleteMany({ post: postObjectId }),
+        SavedPostModel.deleteMany({ post: postObjectId }),
+        PostViewModel.deleteMany({ post: postObjectId }),
       ]);
       return true;
     }
     return false;
   },
 
-  // ─── ENGAGEMENT: VIEWS ────────────────────────────
-  async incrementPostViews(postId: string): Promise<void> {
-    await ensureInit();
-    await mongoDb
-      .collection("posts")
-      .updateOne({ id: postId }, { $inc: { "stats.views": 1 } });
+  // ─── ENGAGEMENT: DEDUPLICATED VIEWS ───────────────
+  async incrementPostViews(
+    postId: string,
+    visitorKey?: string,
+  ): Promise<boolean> {
+    const postObjectId = toObjectId(postId);
+    if (!postObjectId) return false;
+
+    await connectMongoose();
+    if (visitorKey) {
+      try {
+        await PostViewModel.create({
+          post: postObjectId,
+          visitorKey,
+          createdAt: new Date(),
+        });
+      } catch (err: unknown) {
+        if (
+          typeof err === "object" &&
+          err !== null &&
+          "code" in err &&
+          (err as { code?: number }).code === 11000
+        ) {
+          return false;
+        }
+        throw err;
+      }
+    }
+
+    await PostModel.updateOne(
+      { _id: postObjectId },
+      { $inc: { "stats.views": 1 } },
+    );
+    return true;
   },
 
-  // ─── ENGAGEMENT: ONE-WAY LIKES ────────────────────
+  async getSitemapEntries(): Promise<{
+    posts: { id: string; lastModified: string }[];
+    tags: string[];
+  }> {
+    await connectMongoose();
+    const docs = await PostModel.find({})
+      .sort({ uploadDate: -1 })
+      .select("_id uploadDate updatedAt tags")
+      .lean<
+        {
+          _id: Types.ObjectId;
+          uploadDate: string;
+          updatedAt?: string;
+          tags?: string[];
+        }[]
+      >();
+
+    const tagSet = new Set<string>();
+    const posts = docs.map((doc) => {
+      for (const tag of doc.tags ?? []) {
+        const clean = tag.trim().toLowerCase();
+        if (clean) tagSet.add(clean);
+      }
+      return {
+        id: doc._id.toString(),
+        lastModified: doc.updatedAt || doc.uploadDate,
+      };
+    });
+
+    return {
+      posts,
+      tags: Array.from(tagSet),
+    };
+  },
+
+  // ─── ENGAGEMENT: ONE-WAY LIKES (REFERENCED) ───────
   async hasUserLiked(userId: string, postId: string): Promise<boolean> {
-    await ensureInit();
-    const doc = await mongoDb.collection("likes").findOne({ userId, postId });
-    return !!doc;
+    const userObjectId = toObjectId(userId);
+    const postObjectId = toObjectId(postId);
+    if (!userObjectId || !postObjectId) return false;
+
+    await connectMongoose();
+    const existing = await LikeModel.exists({
+      user: userObjectId,
+      post: postObjectId,
+    });
+    return Boolean(existing);
   },
 
   async likePost(
     userId: string,
-    postId: string
-  ): Promise<{ success: boolean; alreadyLiked: boolean; likes: number; message: string }> {
-    await ensureInit();
-    const existing = await mongoDb.collection("likes").findOne({ userId, postId });
+    postId: string,
+  ): Promise<{
+    success: boolean;
+    alreadyLiked: boolean;
+    likes: number;
+    message: string;
+  }> {
+    const userObjectId = toObjectId(userId);
+    const postObjectId = toObjectId(postId);
+    if (!userObjectId || !postObjectId) {
+      return {
+        success: false,
+        alreadyLiked: false,
+        likes: 0,
+        message: "Invalid user or post reference",
+      };
+    }
+
+    await connectMongoose();
+    const existing = await LikeModel.exists({
+      user: userObjectId,
+      post: postObjectId,
+    });
     if (existing) {
       const post = await this.getPostById(postId);
       return {
@@ -428,105 +536,129 @@ export const dbService = {
       };
     }
 
-    const likeId = `like_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const createdAt = new Date().toISOString();
+    try {
+      await LikeModel.create({
+        post: postObjectId,
+        user: userObjectId,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      if (
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        (err as { code?: number }).code === 11000
+      ) {
+        const post = await this.getPostById(postId);
+        return {
+          success: false,
+          alreadyLiked: true,
+          likes: post?.stats.likes ?? 0,
+          message: "You already liked this post",
+        };
+      }
+      throw err;
+    }
 
-    await mongoDb.collection("likes").insertOne({
-      id: likeId,
-      userId,
-      postId,
-      createdAt,
-    });
+    const updatedPost = await PostModel.findByIdAndUpdate(
+      postObjectId,
+      { $inc: { "stats.likes": 1 } },
+      { returnDocument: "after" },
+    ).lean<PostDocument | null>();
 
-    await mongoDb
-      .collection("posts")
-      .updateOne({ id: postId }, { $inc: { "stats.likes": 1 } });
-
-    const post = await this.getPostById(postId);
     return {
       success: true,
       alreadyLiked: false,
-      likes: post?.stats.likes ?? 1,
+      likes: updatedPost?.stats.likes ?? 1,
       message: "Post liked!",
     };
   },
 
-  // ─── BOOKMARKS (SAVED POSTS WITH REFERENCING) ──────
+  // ─── BOOKMARKS (SAVED POSTS WITH REF + POPULATE) ───
   async getSavedPostIds(userId: string): Promise<string[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("saved_posts")
-      .find({ userId })
-      .sort({ createdAt: -1 })
-      .toArray();
+    const userObjectId = toObjectId(userId);
+    if (!userObjectId) return [];
 
-    return docs.map((d: any) => d.postId as string);
+    await connectMongoose();
+    const docs = await SavedPostModel.find({ user: userObjectId })
+      .sort({ createdAt: -1 })
+      .select("post -_id")
+      .lean<{ post: Types.ObjectId }[]>();
+
+    return docs.map((d) => d.post.toString());
   },
 
   async isPostSaved(userId: string, postId: string): Promise<boolean> {
-    await ensureInit();
-    const doc = await mongoDb
-      .collection("saved_posts")
-      .findOne({ userId, postId });
-    return !!doc;
+    const userObjectId = toObjectId(userId);
+    const postObjectId = toObjectId(postId);
+    if (!userObjectId || !postObjectId) return false;
+
+    await connectMongoose();
+    const existing = await SavedPostModel.exists({
+      user: userObjectId,
+      post: postObjectId,
+    });
+    return Boolean(existing);
   },
 
   async toggleSavePost(
     userId: string,
-    postId: string
+    postId: string,
   ): Promise<{ saved: boolean }> {
-    await ensureInit();
-    const isSaved = await this.isPostSaved(userId, postId);
-    if (isSaved) {
-      await mongoDb
-        .collection("saved_posts")
-        .deleteOne({ userId, postId });
-      return { saved: false };
-    } else {
-      const id = `save_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const createdAt = new Date().toISOString();
-      await mongoDb.collection("saved_posts").insertOne({
-        id,
-        userId,
-        postId,
-        createdAt,
-      });
-      return { saved: true };
+    const userObjectId = toObjectId(userId);
+    const postObjectId = toObjectId(postId);
+    if (!userObjectId || !postObjectId) {
+      throw new Error("Invalid user or post reference");
     }
+
+    await connectMongoose();
+    const existing = await SavedPostModel.findOneAndDelete({
+      user: userObjectId,
+      post: postObjectId,
+    });
+    if (existing) {
+      return { saved: false };
+    }
+
+    await SavedPostModel.create({
+      post: postObjectId,
+      user: userObjectId,
+      createdAt: new Date().toISOString(),
+    });
+    return { saved: true };
   },
 
   async getSavedPostsForUser(userId: string): Promise<Post[]> {
-    await ensureInit();
-    const savedIds = await this.getSavedPostIds(userId);
-    if (savedIds.length === 0) return [];
+    const userObjectId = toObjectId(userId);
+    if (!userObjectId) return [];
 
-    const docs = await mongoDb
-      .collection("posts")
-      .find({ id: { $in: savedIds } })
-      .toArray();
+    await connectMongoose();
+    const savedDocs = await SavedPostModel.find({ user: userObjectId })
+      .sort({ createdAt: -1 })
+      .populate<{ post: PostDocument | null }>({
+        path: "post",
+        populate: { path: "uploaderUser", select: "name" },
+      })
+      .lean();
 
-    const postMap = new Map<string, Post>();
-    for (const doc of docs) {
-      const { _id, ...rest } = doc as any;
-      postMap.set(rest.id, rest as Post);
-    }
-
-    // Preserve bookmark chronological order
-    return savedIds
-      .map((id) => postMap.get(id))
-      .filter((p): p is Post => Boolean(p));
+    return savedDocs
+      .map((entry) => entry.post)
+      .filter((post): post is PostDocument => Boolean(post))
+      .map(serializePost);
   },
 
-  // ─── COMMENTS ─────────────────────────────────────
+  // ─── COMMENTS (REFERENCED + POPULATED USER) ────────
   async getCommentsForPost(postId: string): Promise<CommentItem[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("comments")
-      .find({ postId })
-      .sort({ createdAt: -1 })
-      .toArray();
+    const postObjectId = toObjectId(postId);
+    if (!postObjectId) return [];
 
-    return docs.map(({ _id, ...rest }: any) => rest as CommentItem);
+    await connectMongoose();
+    const docs = await CommentModel.find({ post: postObjectId })
+      .sort({ createdAt: -1 })
+      .populate("user", "name image")
+      .lean<CommentDocument[]>();
+
+    return docs.map((doc) => serializeComment(doc));
   },
 
   async addComment(
@@ -534,41 +666,53 @@ export const dbService = {
     userId: string,
     userName: string,
     userImage: string | null,
-    content: string
+    content: string,
   ): Promise<CommentItem> {
-    await ensureInit();
-    const id = `comment_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const createdAt = new Date().toISOString();
-    const comment: CommentItem = {
-      id,
-      postId,
-      userId,
+    const postObjectId = toObjectId(postId);
+    const userObjectId = toObjectId(userId);
+    if (!postObjectId || !userObjectId) {
+      throw new Error("Invalid post or user reference");
+    }
+
+    await connectMongoose();
+    const created = await CommentModel.create({
+      post: postObjectId,
+      user: userObjectId,
+      content,
+      createdAt: new Date().toISOString(),
+    });
+
+    await Promise.all([
+      created.populate("user", "name image"),
+      PostModel.updateOne(
+        { _id: postObjectId },
+        { $inc: { "stats.comments": 1 } },
+      ),
+    ]);
+
+    return serializeComment(
+      created.toObject() as CommentDocument,
       userName,
       userImage,
-      content,
-      createdAt,
-    };
-
-    await mongoDb.collection("comments").insertOne({ ...comment });
-    await mongoDb
-      .collection("posts")
-      .updateOne({ id: postId }, { $inc: { "stats.comments": 1 } });
-
-    return comment;
+    );
   },
 
   async deleteComment(commentId: string, userId: string): Promise<boolean> {
-    const comment = await mongoDb.collection("comments").findOne({ id: commentId });
-    if (!comment) return false;
+    const commentObjectId = toObjectId(commentId);
+    const userObjectId = toObjectId(userId);
+    if (!commentObjectId || !userObjectId) return false;
 
-    const res = await mongoDb
-      .collection("comments")
-      .deleteOne({ id: commentId, userId });
+    await connectMongoose();
+    const deleted = await CommentModel.findOneAndDelete({
+      _id: commentObjectId,
+      user: userObjectId,
+    }).lean<CommentDocument | null>();
 
-    if (res.deletedCount > 0) {
-      await mongoDb
-        .collection("posts")
-        .updateOne({ id: comment.postId }, { $inc: { "stats.comments": -1 } });
+    if (deleted) {
+      await PostModel.updateOne(
+        { _id: deleted.post },
+        { $inc: { "stats.comments": -1 } },
+      );
       return true;
     }
     return false;
@@ -576,58 +720,55 @@ export const dbService = {
 
   // ─── ADMIN DASHBOARD STATS ────────────────────────
   async getAdminStats() {
-    await ensureInit();
-    const [totalPosts, totalUsers, totalComments, totalLikesAgg, totalViewsAgg] =
+    await connectMongoose();
+    const [totalPosts, totalUsers, totalComments, engagementAgg] =
       await Promise.all([
-        mongoDb.collection("posts").countDocuments(),
-        mongoDb.collection("user").countDocuments(),
-        mongoDb.collection("comments").countDocuments(),
-        mongoDb
-          .collection("posts")
-          .aggregate([{ $group: { _id: null, total: { $sum: "$stats.likes" } } }])
-          .toArray(),
-        mongoDb
-          .collection("posts")
-          .aggregate([{ $group: { _id: null, total: { $sum: "$stats.views" } } }])
-          .toArray(),
+        PostModel.countDocuments(),
+        UserModel.countDocuments(),
+        CommentModel.countDocuments(),
+        PostModel.aggregate<{ totalLikes: number; totalViews: number }>([
+          {
+            $group: {
+              _id: null,
+              totalLikes: { $sum: "$stats.likes" },
+              totalViews: { $sum: "$stats.views" },
+            },
+          },
+        ]),
       ]);
 
     return {
       totalPosts,
       totalUsers,
       totalComments,
-      totalLikes: totalLikesAgg[0]?.total || 0,
-      totalViews: totalViewsAgg[0]?.total || 0,
+      totalLikes: engagementAgg[0]?.totalLikes ?? 0,
+      totalViews: engagementAgg[0]?.totalViews ?? 0,
     };
   },
 
-  // ─── UPLOADED VIDEOS (AUTO UPLOADER) ─────────────
+  // ─── UPLOADED VIDEOS (MEDIA LIBRARY) ──────────────
   async getUploadedVideos(): Promise<UploadedVideoItem[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("uploaded_videos")
-      .find({})
+    await connectMongoose();
+    return UploadedVideoModel.find({})
       .sort({ createdAt: -1 })
-      .toArray();
-
-    return docs.map(({ _id, ...rest }: any) => rest as UploadedVideoItem);
+      .select("-_id")
+      .lean<UploadedVideoItem[]>();
   },
 
   async getUploadedVideoById(id: string): Promise<UploadedVideoItem | null> {
-    await ensureInit();
-    const doc = await mongoDb.collection("uploaded_videos").findOne({ id });
-    if (!doc) return null;
-    const { _id, ...rest } = doc;
-    return rest as UploadedVideoItem;
+    await connectMongoose();
+    return UploadedVideoModel.findOne({ id })
+      .select("-_id")
+      .lean<UploadedVideoItem | null>();
   },
 
   async createUploadedVideo(
     item: Omit<UploadedVideoItem, "id" | "createdAt"> & {
       id?: string;
       createdAt?: string;
-    }
+    },
   ): Promise<UploadedVideoItem> {
-    await ensureInit();
+    await connectMongoose();
     const video: UploadedVideoItem = {
       ...item,
       id:
@@ -636,42 +777,39 @@ export const dbService = {
       createdAt: item.createdAt || new Date().toISOString(),
     };
 
-    await mongoDb.collection("uploaded_videos").insertOne({ ...video });
+    await UploadedVideoModel.create({ ...video });
     return video;
   },
 
   async deleteUploadedVideo(id: string): Promise<boolean> {
-    await ensureInit();
-    const res = await mongoDb.collection("uploaded_videos").deleteOne({ id });
+    await connectMongoose();
+    const res = await UploadedVideoModel.deleteOne({ id });
     return res.deletedCount > 0;
   },
 
+  // ─── UPLOADED IMAGES (MEDIA LIBRARY) ──────────────
   async getUploadedImages(): Promise<UploadedImageItem[]> {
-    await ensureInit();
-    const docs = await mongoDb
-      .collection("uploaded_images")
-      .find({})
+    await connectMongoose();
+    return UploadedImageModel.find({})
       .sort({ createdAt: -1 })
-      .toArray();
-
-    return docs.map(({ _id, ...rest }: any) => rest as UploadedImageItem);
+      .select("-_id")
+      .lean<UploadedImageItem[]>();
   },
 
   async getUploadedImageById(id: string): Promise<UploadedImageItem | null> {
-    await ensureInit();
-    const doc = await mongoDb.collection("uploaded_images").findOne({ id });
-    if (!doc) return null;
-    const { _id, ...rest } = doc;
-    return rest as UploadedImageItem;
+    await connectMongoose();
+    return UploadedImageModel.findOne({ id })
+      .select("-_id")
+      .lean<UploadedImageItem | null>();
   },
 
   async createUploadedImage(
     item: Omit<UploadedImageItem, "id" | "createdAt"> & {
       id?: string;
       createdAt?: string;
-    }
+    },
   ): Promise<UploadedImageItem> {
-    await ensureInit();
+    await connectMongoose();
     const image: UploadedImageItem = {
       ...item,
       id:
@@ -680,13 +818,13 @@ export const dbService = {
       createdAt: item.createdAt || new Date().toISOString(),
     };
 
-    await mongoDb.collection("uploaded_images").insertOne({ ...image });
+    await UploadedImageModel.create({ ...image });
     return image;
   },
 
   async deleteUploadedImage(id: string): Promise<boolean> {
-    await ensureInit();
-    const res = await mongoDb.collection("uploaded_images").deleteOne({ id });
+    await connectMongoose();
+    const res = await UploadedImageModel.deleteOne({ id });
     return res.deletedCount > 0;
   },
 };

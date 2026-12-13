@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { dbService } from "@/lib/db";
 import type { CommentItem } from "@/lib/db";
@@ -10,6 +10,11 @@ export interface CommentActionResult {
   success: boolean;
   comment?: CommentItem;
   error?: string;
+}
+
+export async function getCommentsAction(postId: string): Promise<CommentItem[]> {
+  if (!postId) return [];
+  return dbService.getCommentsForPost(postId);
 }
 
 export async function addCommentAction(
@@ -44,6 +49,8 @@ export async function addCommentAction(
       trimmed
     );
 
+    updateTag(`comments-${postId}`);
+    updateTag(`post:${postId}`);
     revalidatePath(`/post/${postId}`);
 
     return { success: true, comment };
@@ -82,6 +89,8 @@ export async function deleteCommentAction(
     }
 
     if (postId) {
+      updateTag(`comments-${postId}`);
+      updateTag(`post:${postId}`);
       revalidatePath(`/post/${postId}`);
     }
 

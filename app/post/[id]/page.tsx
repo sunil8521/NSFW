@@ -1,24 +1,111 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import { getPostById, getRelatedPosts } from "@/lib/data";
 import { dbService } from "@/lib/db";
-import ImageGallery from "@/components/ImageGallery";
-import VideoPlayer from "@/components/VideoPlayer";
+import PostMediaViewer from "@/components/PostMediaViewer";
 import PostSidebar from "@/components/PostSidebar";
 import CommentSection from "@/components/CommentSection";
 import Carousel from "@/components/Carousel";
+import ViewTracker from "@/components/ViewTracker";
+import { Skeleton } from "@/components/ui/Skeleton";
 import Link from "next/link";
-import { FaChevronRight, FaHouse } from "react-icons/fa6";
+import { ChevronRight } from "lucide-react";
 import type { Metadata } from "next";
+import {
+  SITE_NAME,
+  buildPostDescription,
+  getAbsoluteUrl,
+  getOgImageUrl,
+  safeJsonLd,
+} from "@/lib/seo";
 
 export async function generateMetadata(
-  props: PageProps<"/post/[id]">
+  props: PageProps<"/post/[id]">,
 ): Promise<Metadata> {
   const { id } = await props.params;
   const post = await getPostById(id);
+
+  if (!post) {
+    return {
+      title: "Post Not Found",
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const description = buildPostDescription(post);
+  const ogImage = getOgImageUrl(post.thumbnailUrl || post.images?.[0]);
+  const canonicalPath = `/post/${post.id}`;
+
   return {
-    title: post ? `${post.title} — Desi Hot Pic` : "Post — Desi Hot Pic",
-    description: post?.description ?? "View this post on Desi Hot Pic",
+    title: post.title,
+    description,
+    keywords: post.tags,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      type: "article",
+      title: post.title,
+      description,
+      url: canonicalPath,
+      siteName: SITE_NAME,
+      publishedTime: post.uploadDate,
+      tags: post.tags,
+      images: [
+        {
+          url: ogImage,
+          alt: post.title,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: post.title,
+      description,
+      images: [ogImage],
+    },
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        "max-image-preview": "large",
+        "max-video-preview": -1,
+      },
+    },
   };
+}
+
+function CommentsSkeleton() {
+  return (
+    <div className="space-y-4 pt-6 border-t border-[#262626]">
+      <Skeleton className="h-5 w-32" />
+      <Skeleton className="h-20 w-full rounded-xl" />
+      <div className="space-y-3 pt-2">
+        {[1, 2].map((i) => (
+          <div
+            key={i}
+            className="p-3.5 rounded-xl bg-[#141414] border border-[#222] space-y-2"
+          >
+            <div className="flex items-center gap-2.5">
+              <Skeleton className="w-6 h-6 rounded-full" />
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-3 w-16" />
+            </div>
+            <Skeleton className="h-3.5 w-3/4 pl-8" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+async function DynamicComments({ postId }: { postId: string }) {
+  await connection();
+  const initialComments = await dbService.getCommentsForPost(postId);
+  return <CommentSection postId={postId} initialComments={initialComments} />;
 }
 
 export default async function PostPage(props: PageProps<"/post/[id]">) {
@@ -29,71 +116,127 @@ export default async function PostPage(props: PageProps<"/post/[id]">) {
     notFound();
   }
 
-  // Increment views automatically when post is viewed
-  await dbService.incrementPostViews(post.id);
-
   const relatedPosts = await getRelatedPosts(post, 8);
-  const initialComments = await dbService.getCommentsForPost(post.id);
+  const postUrl = getAbsoluteUrl(`/post/${post.id}`);
+  const ogImage = getOgImageUrl(post.thumbnailUrl || post.images?.[0]);
+  const description = buildPostDescription(post);
+
+  const jsonLdGraph: Record<string, unknown>[] = [
+    {
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: getAbsoluteUrl("/"),
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: post.category,
+          item: getAbsoluteUrl(`/category/${post.category}`),
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: post.title,
+          item: postUrl,
+        },
+      ],
+    },
+    {
+      "@type": post.videoLinks?.length > 0 ? "VideoObject" : "ImageGallery",
+      name: post.title,
+      description,
+      url: postUrl,
+      thumbnailUrl: [ogImage],
+      uploadDate: post.uploadDate,
+      datePublished: post.uploadDate,
+      keywords: post.tags.join(", "),
+      isFamilyFriendly: false,
+      author: {
+        "@type": "Person",
+        name: post.uploader || "Admin",
+      },
+      interactionStatistic: [
+        {
+          "@type": "InteractionCounter",
+          interactionType: "https://schema.org/WatchAction",
+          userInteractionCount: post.stats.views,
+        },
+        {
+          "@type": "InteractionCounter",
+          interactionType: "https://schema.org/LikeAction",
+          userInteractionCount: post.stats.likes,
+        },
+        {
+          "@type": "InteractionCounter",
+          interactionType: "https://schema.org/CommentAction",
+          userInteractionCount: post.stats.comments,
+        },
+      ],
+    },
+  ];
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": jsonLdGraph,
+  };
 
   return (
-    <div className="max-w-7xl 2xl:max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
-      {/* Breadcrumb */}
-      <nav className="flex items-center gap-1.5 text-xs text-[#737373]">
-        <Link href="/" className="hover:text-white transition-colors">
-          <FaHouse className="w-3.5 h-3.5" />
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
+      />
+
+      {/* Deduplicated client-side real view ping */}
+      <ViewTracker postId={post.id} />
+
+      {/* Pill Breadcrumb */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 text-xs overflow-x-auto hide-scrollbar"
+      >
+        <Link
+          href="/"
+          className="px-3 py-1 rounded-full bg-[#141414] border border-[#262626] text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors shrink-0"
+        >
+          Home
         </Link>
-        <FaChevronRight className="w-2.5 h-2.5 text-[#525252]" />
+        <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
         <Link
           href={`/category/${post.category}`}
-          className="hover:text-white transition-colors capitalize"
+          className="px-3 py-1 rounded-full bg-[#141414] border border-[#262626] text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors capitalize shrink-0"
         >
           {post.category}
         </Link>
-        <FaChevronRight className="w-2.5 h-2.5 text-[#525252]" />
-        <span className="text-[#a3a3a3] truncate max-w-[200px]">
+        <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+        <span className="px-3 py-1 rounded-full bg-[#1a1114] border border-[#6b1d2b] text-rose-300 truncate max-w-[240px] sm:max-w-xs font-medium">
           {post.title}
         </span>
       </nav>
 
-      {/* Main content */}
-      <div className="flex flex-col lg:flex-row gap-6">
-        {/* Left — content */}
-        <div className="flex-1 min-w-0 space-y-6">
-          {/* Title (mobile) */}
-          <h1 className="lg:hidden text-xl font-bold text-white font-display">
-            {post.title}
-          </h1>
-
-          {/* Embedded Video Player (Direct On-Site Play) */}
-          {post.videoLinks && post.videoLinks.length > 0 && (
-            <VideoPlayer
-              videoLinks={post.videoLinks}
-              title={post.title}
-              poster={post.thumbnailUrl}
-            />
-          )}
-
-          {/* Image gallery */}
-          {post.images && post.images.length > 0 && (
-            <ImageGallery images={post.images} />
-          )}
-
-          {/* Description */}
-          {post.description && (
-            <div className="rounded-xl bg-[#141414] border border-[#262626] p-4">
-              <p className="text-sm text-[#a3a3a3] leading-relaxed">
-                {post.description}
-              </p>
-            </div>
-          )}
-
-          {/* Comments Section */}
-          <CommentSection postId={post.id} initialComments={initialComments} />
+      {/* Main Content: Single Sidebar instance in DOM (clean single <h1> & responsive layout) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_20rem] gap-6 items-start">
+        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <PostMediaViewer
+            title={post.title}
+            thumbnailUrl={post.thumbnailUrl}
+            images={post.images || []}
+            videoLinks={post.videoLinks || []}
+          />
         </div>
 
-        {/* Right — sidebar */}
-        <div className="w-full lg:w-80 shrink-0">
+        <aside className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-stretch">
           <PostSidebar post={post} />
+        </aside>
+
+        <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <Suspense fallback={<CommentsSkeleton />}>
+            <DynamicComments postId={post.id} />
+          </Suspense>
         </div>
       </div>
 

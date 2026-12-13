@@ -1,6 +1,10 @@
+import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth/dal";
-import { dbService } from "@/lib/db";
+import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
+import { getQueryClient } from "@/lib/query-client";
+import { adminPostsQuery } from "@/lib/queries/admin";
 import PostsTable from "@/components/admin/PostsTable";
+import { AdminPostsTableSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -8,9 +12,22 @@ export const metadata: Metadata = {
   description: "Manage and curate posts on Desi Hot Pic",
 };
 
-export default async function AdminPostsPage() {
-  await requireAdmin();
-  const posts = await dbService.getAllPosts();
+export default function AdminPostsPage() {
+  return (
+    <Suspense fallback={<AdminPostsTableSkeleton />}>
+      <AdminPostsContent />
+    </Suspense>
+  );
+}
 
-  return <PostsTable initialPosts={posts} />;
+async function AdminPostsContent() {
+  await requireAdmin();
+  const queryClient = getQueryClient();
+  await queryClient.prefetchQuery(adminPostsQuery);
+
+  return (
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <PostsTable />
+    </HydrationBoundary>
+  );
 }

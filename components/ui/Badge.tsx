@@ -12,7 +12,7 @@ const config: Record<
   likes: { icon: FaHeart, color: "text-rose-400" },
   photos: { icon: FaImages, color: "text-blue-400" },
   videos: { icon: FaFilm, color: "text-green-400" },
-  comments: { icon: FaComment, color: "text-yellow-400" },
+  comments: { icon: FaComment, color: "text-rose-400" },
 };
 
 export function Badge({

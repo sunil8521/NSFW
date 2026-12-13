@@ -1,9 +1,15 @@
-export default function SectionTitle({ children }: { children: React.ReactNode }) {
+export default function SectionTitle({
+  children,
+  as: Tag = "h2",
+}: {
+  children: React.ReactNode;
+  as?: "h1" | "h2";
+}) {
   return (
     <div className="flex items-center gap-4">
-      <h2 className="text-lg sm:text-xl font-extrabold uppercase tracking-wider text-white font-display">
+      <Tag className="text-lg sm:text-xl font-extrabold uppercase tracking-wider text-white font-display">
         {children}
-      </h2>
+      </Tag>
       <div className="h-[2px] flex-1 bg-gradient-to-r from-accent/60 to-transparent rounded-full" />
     </div>
   );

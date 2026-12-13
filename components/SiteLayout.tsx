@@ -3,8 +3,9 @@
 import { usePathname } from "next/navigation";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import { Suspense } from "react";
 
-export default function SiteLayout({ children }: { children: React.ReactNode }) {
+function LayoutChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isAuthOrAdmin =
     pathname?.startsWith("/admin") ||
@@ -21,5 +22,19 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
       <main className="flex-1 pt-18 sm:pt-20 md:pt-24">{children}</main>
       <Footer />
     </>
+  );
+}
+
+export default function SiteLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-[#0a0a0a] flex-1 pt-18 sm:pt-20 md:pt-24">
+          {children}
+        </main>
+      }
+    >
+      <LayoutChrome>{children}</LayoutChrome>
+    </Suspense>
   );
 }

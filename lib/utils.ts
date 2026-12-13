@@ -6,19 +6,13 @@ export function formatViews(num: number): string {
 
 export function formatDate(dateStr: string): string {
   const date = new Date(dateStr);
-  const now = new Date();
-  const diff = now.getTime() - date.getTime();
-  const hours = Math.floor(diff / (1000 * 60 * 60));
-  const days = Math.floor(hours / 24);
+  if (isNaN(date.getTime())) return "";
 
-  if (hours < 1) return "Just now";
-  if (hours < 24) return hours + "h ago";
-  if (days < 7) return days + "d ago";
-  if (days < 30) return Math.floor(days / 7) + "w ago";
   return date.toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "short",
     year: "2-digit",
+    timeZone: "UTC",
   });
 }
 
@@ -51,12 +45,36 @@ export function getSafeImageUrl(
       return url;
     }
     if (preferThumbnail && url.includes("/i/")) {
-      return url.replace(/\/i\/(\d+\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+).*/, "/th/$1");
+      return url.replace(/\/i\/(\d+\/[a-zA-Z0-9_-]+)\.[a-zA-Z0-9]+.*/, "/th/$1.jpg");
     }
     // Route full direct image through proxy to bypass hotlink referer checks
     return `/api/image-proxy?url=${encodeURIComponent(url)}`;
   }
 
   return url;
+}
+
+const OPTIMIZED_IMAGE_HOSTS = [
+  "imagetwist.com",
+  "thumb.tapecontent.net",
+  "lh3.googleusercontent.com",
+];
+
+/**
+ * Checks whether Next.js `<Image>` optimization supports the resolved URL's hostname
+ * so dynamic external video-host CDNs can safely render with `unoptimized`.
+ */
+export function isOptimizedImageUrl(url: string | undefined | null): boolean {
+  if (!url) return true;
+  if (!url.startsWith("http")) return true;
+
+  try {
+    const { hostname } = new URL(url);
+    return OPTIMIZED_IMAGE_HOSTS.some(
+      (allowed) => hostname === allowed || hostname.endsWith(`.${allowed}`),
+    );
+  } catch {
+    return false;
+  }
 }
 

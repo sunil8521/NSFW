@@ -1,8 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { FaHeart } from "react-icons/fa6";
-import { likePostAction, checkUserLikedAction } from "@/actions/likes";
+import { useState } from "react";
+import { FaHeart, FaRegHeart } from "react-icons/fa6";
+import { motion } from "framer-motion";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { postLikeQuery } from "@/lib/queries/interactions";
+import { likePostAction } from "@/actions/likes";
 import { authClient } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 
@@ -14,47 +17,67 @@ export default function LikeButton({
   initialLikes: number;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data: session } = authClient.useSession();
+
   const [likes, setLikes] = useState(initialLikes);
-  const [hasLiked, setHasLiked] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Check if current user already liked
-  useEffect(() => {
-    if (session?.user) {
-      checkUserLikedAction(postId).then((res) => {
-        if (res.liked) setHasLiked(true);
-      });
-    }
-  }, [session, postId]);
+  const { data: userLikeData } = useQuery({
+    ...postLikeQuery(postId),
+    enabled: Boolean(session?.user),
+  });
 
-  const handleLike = async () => {
-    if (!session?.user) {
-      router.push("/sign-in");
-      return;
-    }
+  const hasLiked = userLikeData?.liked ?? false;
 
-    if (loading) return;
-    setLoading(true);
+  const likeMutation = useMutation({
+    mutationFn: () => likePostAction(postId),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: ["likes", postId] });
 
-    try {
-      const res = await likePostAction(postId);
+      const prevLikeData = queryClient.getQueryData(["likes", postId]);
+      const prevLikes = likes;
+
+      queryClient.setQueryData(["likes", postId], { liked: true });
+      if (!hasLiked) {
+        setLikes((l) => l + 1);
+      }
+
+      return { prevLikeData, prevLikes };
+    },
+    onSuccess: (res) => {
       if (res.alreadyLiked) {
-        setHasLiked(true);
         showToast("You already liked this post");
       } else if (res.success) {
-        setHasLiked(true);
-        setLikes(res.likes);
+        if (typeof res.likes === "number") {
+          setLikes(res.likes);
+        }
         showToast("Post liked!");
       } else if (res.message) {
         showToast(res.message);
       }
-    } catch {
+    },
+    onError: (_, __, context) => {
+      if (context?.prevLikeData) {
+        queryClient.setQueryData(["likes", postId], context.prevLikeData);
+      }
+      if (typeof context?.prevLikes === "number") {
+        setLikes(context.prevLikes);
+      }
       showToast("Could not like post. Please try again.");
-    } finally {
-      setLoading(false);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["likes", postId] });
+      queryClient.invalidateQueries({ queryKey: ["posts"] });
+    },
+  });
+
+  const handleLike = () => {
+    if (!session?.user) {
+      router.push("/sign-in");
+      return;
     }
+    likeMutation.mutate();
   };
 
   const showToast = (msg: string) => {
@@ -65,34 +88,45 @@ export default function LikeButton({
   };
 
   return (
-    <div className="relative">
-      <button
+    <div className="relative w-full">
+      <motion.button
         type="button"
+        whileHover={{ scale: 1.02 }}
+        whileTap={{ scale: 0.95 }}
         onClick={handleLike}
-        disabled={loading}
+        disabled={likeMutation.isPending}
         title={hasLiked ? "You already liked this post" : "Like this post"}
-        className={`w-full py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all duration-200 cursor-pointer ${
+        className={`w-full h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer border whitespace-nowrap ${
           hasLiked
-            ? "bg-rose-500/15 text-rose-400 border border-rose-500/30 hover:bg-rose-500/20"
-            : "bg-[#1c1c1c] text-[#d4d4d4] border border-[#2e2e2e] hover:bg-[#252525] hover:text-white"
+            ? "bg-rose-500/20 text-rose-300 border-rose-500/60 hover:bg-rose-500/25"
+            : "bg-[#1a1114] text-white border-[#6b1d2b] hover:bg-[#241318] hover:border-rose-500/60"
         }`}
       >
-        <FaHeart
-          className={`w-4 h-4 transition-transform ${
-            hasLiked ? "text-rose-500 scale-110" : "text-rose-400"
-          }`}
-        />
-        <span>{hasLiked ? "Liked" : "Like"}</span>
-        <span className="text-xs px-1.5 py-0.5 rounded-full bg-black/40 text-[#a3a3a3]">
-          {likes}
+        <motion.div
+          animate={hasLiked ? { scale: [1, 1.3, 1] } : { scale: 1 }}
+          transition={{ duration: 0.3 }}
+        >
+          {hasLiked ? (
+            <FaHeart className="w-4 h-4 text-rose-500" />
+          ) : (
+            <FaRegHeart className="w-4 h-4 text-white/90" />
+          )}
+        </motion.div>
+        <span>
+          {likes.toLocaleString()} {likes === 1 ? "Like" : "Likes"}
         </span>
-      </button>
+      </motion.button>
 
       {/* Pop-up toast feedback */}
       {toastMessage && (
-        <div className="absolute -top-10 left-1/2 -translate-x-1/2 px-3 py-1 bg-zinc-900 border border-zinc-700 text-white text-xs font-medium rounded-full shadow-lg whitespace-nowrap animate-in fade-in zoom-in-95 duration-200 z-30">
+        <motion.div
+          initial={{ opacity: 0, y: -4, scale: 0.95 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -4, scale: 0.95 }}
+          className="absolute -top-10 left-1/2 -translate-x-1/2 px-3 py-1 bg-zinc-900 border border-zinc-700 text-white text-xs font-medium rounded-full shadow-lg whitespace-nowrap z-30"
+        >
           {toastMessage}
-        </div>
+        </motion.div>
       )}
     </div>
   );

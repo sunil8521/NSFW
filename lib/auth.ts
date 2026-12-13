@@ -24,5 +24,10 @@ export const auth = betterAuth({
       },
     },
   },
+  advanced: {
+    database: {
+      joins: true,
+    },
+  },
   plugins: [nextCookies()],
 });

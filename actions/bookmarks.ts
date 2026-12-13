@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { dbService } from "@/lib/db";
 
@@ -37,6 +37,8 @@ export async function toggleSavePostAction(
   try {
     const result = await dbService.toggleSavePost(session.user.id, postId);
 
+    updateTag("saved-posts");
+    updateTag(`post:${postId}`);
     revalidatePath("/saved");
     revalidatePath(`/post/${postId}`);
 

@@ -1,102 +1,154 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/dal";
-import { dbService, type UploadedImageItem } from "@/lib/db";
+import { dbService } from "@/lib/db";
 import {
-  uploadImageBufferToImageTwist,
-  uploadRemoteImageUrlToImageTwist,
-} from "@/lib/imagetwist";
-
-export interface UploadImageActionResult {
-  success: boolean;
-  image?: UploadedImageItem;
-  error?: string;
-}
+  ImageUploadError,
+  sanitizeErrorMessage,
+  UPLOAD_ERRORS,
+} from "@/services/imagetwist/errors";
+import { deleteRemoteImage } from "@/services/imagetwist/ticket.service";
+import {
+  uploadImagesBatch,
+  verifyPendingJobs,
+} from "@/services/imagetwist/upload.service";
+import { normalizeThumbnailSize } from "@/services/imagetwist/validation";
+import type { ImageBatchUploadResponse } from "@/types/image.types";
 
 /**
- * Server Action: Upload an image file to ImageTwist and save record to DB
+ * Server Action: Upload one or more images via ImageTwist services and return per-file outcomes.
  */
-export async function uploadImageFileAction(
-  formData: FormData
-): Promise<UploadImageActionResult> {
-  await requireAdmin();
-
+export async function uploadImageAction(
+  formData: FormData,
+): Promise<ImageBatchUploadResponse> {
+  let session;
   try {
-    const file = formData.get("file") as File | null;
-    const title = (formData.get("title") as string | null)?.trim() || "";
-    const thumbnailSize = (formData.get("thumbnailSize") as any) || "500x500";
-
-    if (!file || file.size === 0) {
-      return { success: false, error: "Please select an image file to upload." };
-    }
-
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    const image = await uploadImageBufferToImageTwist({
-      buffer,
-      filename: file.name,
-      title: title || file.name,
-      thumbnailSize,
-    });
-
-    revalidatePath("/admin/auto-upload-image");
-    revalidatePath("/admin/posts");
-    revalidatePath("/admin/posts/new");
-
-    return { success: true, image };
-  } catch (err: any) {
-    console.error("uploadImageFileAction error:", err);
+    session = await requireAdmin();
+  } catch {
     return {
       success: false,
-      error: err?.message || "Failed to upload image to ImageTwist.",
+      error: {
+        code: UPLOAD_ERRORS.UNAUTHORIZED,
+        message: "Admin authentication is required to upload images.",
+        retryable: false,
+      },
+    };
+  }
+
+  try {
+    const rawFiles = [
+      ...formData.getAll("files"),
+      ...(formData.getAll("files").length === 0 ? formData.getAll("file") : []),
+    ].filter((entry): entry is File => entry instanceof File);
+
+    if (rawFiles.length === 0) {
+      return {
+        success: false,
+        error: {
+          code: UPLOAD_ERRORS.NO_FILES,
+          message: "Please select at least one image.",
+          retryable: false,
+        },
+      };
+    }
+
+    const customTitle = (formData.get("title") as string | null)?.trim() || "";
+    const thumbnailSize = normalizeThumbnailSize(
+      formData.get("thumbnailSize") as string | null,
+    );
+
+    const inputs = await Promise.all(
+      rawFiles.map(async (file) => ({
+        buffer: Buffer.from(await file.arrayBuffer()),
+        originalName: file.name,
+        title: customTitle || file.name,
+        thumbnailSize,
+        userId: session.user.id,
+      })),
+    );
+
+    const data = await uploadImagesBatch(inputs);
+
+    if (data.results.some((r) => r.status === "complete")) {
+      updateTag("admin-images");
+      revalidatePath("/admin/posts/new");
+    }
+
+    return { success: true, data };
+  } catch (err) {
+    console.error("uploadImageAction error:", sanitizeErrorMessage(err));
+
+    if (err instanceof ImageUploadError) {
+      return {
+        success: false,
+        error: {
+          code: err.code,
+          message: err.message,
+          retryable: err.retryable,
+        },
+      };
+    }
+
+    return {
+      success: false,
+      error: {
+        code: UPLOAD_ERRORS.UNKNOWN_ERROR,
+        message: "Something went wrong while uploading images.",
+        retryable: true,
+      },
     };
   }
 }
 
 /**
- * Server Action: Upload an image from a remote URL to ImageTwist
+ * Server Action: Check publication status for jobs that returned `verifying` (ImageTwist `registered`).
  */
-export async function uploadRemoteImageUrlAction(input: {
-  url: string;
-  title?: string;
-  thumbnailSize?: "100x100" | "170x170" | "250x250" | "300x300" | "350x350" | "500x500" | "800x800";
-}): Promise<UploadImageActionResult> {
-  await requireAdmin();
-
+export async function verifyImageJobsAction(
+  jobIds: string[],
+): Promise<ImageBatchUploadResponse> {
   try {
-    const url = (input.url || "").trim();
-    if (!url) {
-      return { success: false, error: "Remote image URL is required." };
-    }
-
-    const image = await uploadRemoteImageUrlToImageTwist({
-      url,
-      title: input.title,
-      thumbnailSize: input.thumbnailSize || "500x500",
-    });
-
-    revalidatePath("/admin/auto-upload-image");
-    revalidatePath("/admin/posts");
-    revalidatePath("/admin/posts/new");
-
-    return { success: true, image };
-  } catch (err: any) {
-    console.error("uploadRemoteImageUrlAction error:", err);
+    await requireAdmin();
+  } catch {
     return {
       success: false,
-      error: err?.message || "Failed to fetch and upload remote image.",
+      error: {
+        code: UPLOAD_ERRORS.UNAUTHORIZED,
+        message: "Admin authentication required.",
+        retryable: false,
+      },
+    };
+  }
+
+  try {
+    const data = await verifyPendingJobs(jobIds);
+
+    if (data.results.some((r) => r.status === "complete")) {
+      updateTag("admin-images");
+      revalidatePath("/admin/posts/new");
+    }
+
+    return { success: true, data };
+  } catch (err) {
+    console.error("verifyImageJobsAction error:", sanitizeErrorMessage(err));
+    return {
+      success: false,
+      error: {
+        code: UPLOAD_ERRORS.VERIFICATION_FAILED,
+        message: "Failed to verify image upload status.",
+        retryable: true,
+      },
     };
   }
 }
 
 /**
- * Server Action: Delete an uploaded image from DB
+ * Server Action: Delete an image from ImageTwist first, then delete record from DB.
  */
 export async function deleteUploadedImageAction(
-  id: string
-): Promise<{ success: boolean; error?: string }> {
+  id: string,
+  deleteFromHost = true,
+): Promise<{ success: boolean; remoteNote?: string; error?: string }> {
   await requireAdmin();
 
   if (!id) {
@@ -104,14 +156,23 @@ export async function deleteUploadedImageAction(
   }
 
   try {
+    const image = await dbService.getUploadedImageById(id);
+    let remoteNote: string | undefined;
+
+    if (deleteFromHost && image?.code) {
+      const remoteRes = await deleteRemoteImage(image.code);
+      remoteNote = remoteRes.note;
+    }
+
     const deleted = await dbService.deleteUploadedImage(id);
-    revalidatePath("/admin/auto-upload-image");
-    return { success: deleted };
-  } catch (err: any) {
-    console.error("deleteUploadedImageAction error:", err);
+    updateTag("admin-images");
+    revalidatePath("/admin/posts/new");
+    return { success: deleted, remoteNote };
+  } catch (err) {
+    console.error("deleteUploadedImageAction error:", sanitizeErrorMessage(err));
     return {
       success: false,
-      error: err?.message || "Failed to delete image record.",
+      error: sanitizeErrorMessage(err) || "Failed to delete image record.",
     };
   }
 }

@@ -86,7 +86,7 @@ export default function Header() {
               className="group flex items-center shrink-0 focus:outline-none"
               aria-label="DesiHotPic Home"
             >
-              <div className="relative h-10 w-32 sm:h-12 sm:w-44 md:h-14 md:w-52 transition-transform duration-200 group-hover:scale-105 drop-shadow-[0_2px_12px_rgba(229,46,46,0.22)]">
+              <div className="relative h-10 w-32 sm:h-12 sm:w-44 md:h-14 md:w-52 transition-transform duration-200 group-hover:scale-105 drop-shadow-[0_2px_12px_rgba(217,38,75,0.25)]">
                 <Image
                   src="/logo.png"
                   alt="DesiHotPic"
@@ -117,7 +117,7 @@ export default function Header() {
                     {isActive && (
                       <motion.span
                         layoutId="activeNavIndicator"
-                        className="absolute bottom-0 left-2 right-2 h-[2px] bg-accent rounded-full shadow-[0_0_10px_rgba(229,46,46,0.85)]"
+                        className="absolute bottom-0 left-2 right-2 h-[2px] bg-accent rounded-full shadow-[0_0_10px_rgba(217,38,75,0.85)]"
                         transition={{
                           type: "spring",
                           stiffness: 450,
@@ -138,6 +138,7 @@ export default function Header() {
               </div>
 
               {/* Mobile search toggle */}
+              
               <button
                 onClick={() => setSearchOpen(!searchOpen)}
                 className="md:hidden shrink-0 p-2 rounded-xl bg-[#141414] hover:bg-[#1c1c1c] border border-[#262626] text-zinc-400 hover:text-white transition-colors"
@@ -149,10 +150,18 @@ export default function Header() {
               {/* Saved bookmarks (desktop & tablet, hidden on tiny mobile) */}
               <Link
                 href="/saved"
-                className="hidden sm:flex shrink-0 whitespace-nowrap px-3 py-2 rounded-xl bg-[#141414] hover:bg-[#1c1c1c] border border-[#262626] text-zinc-400 hover:text-white transition-colors items-center gap-1.5 text-xs font-semibold"
+                className={`hidden sm:flex shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl border transition-all duration-200 items-center gap-1.5 text-xs font-semibold ${
+                  pathname === "/saved"
+                    ? "bg-rose-500/20 text-rose-300 border-rose-500/60 hover:bg-rose-500/25"
+                    : "bg-[#1a1114] text-white border-[#6b1d2b] hover:bg-[#241318] hover:border-rose-500/60"
+                }`}
                 title="Saved Bookmarks"
               >
-                <Bookmark className="w-4 h-4 text-accent" />
+                <Bookmark
+                  className={`w-4 h-4 ${
+                    pathname === "/saved" ? "text-rose-400 fill-rose-500/30" : "text-rose-400"
+                  }`}
+                />
                 <span className="hidden xl:inline">Saved</span>
               </Link>
 

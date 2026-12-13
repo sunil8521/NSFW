@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import {
   getTrendingPosts,
   getMostViewedPosts,
@@ -9,10 +10,52 @@ import ContentGrid from "@/components/ContentGrid";
 import SectionTitle from "@/components/SectionTitle";
 import Pagination from "@/components/Pagination";
 import { GridSkeleton, CarouselSkeleton } from "@/components/ui/Skeleton";
+import { SITE_NAME, getAbsoluteUrl, safeJsonLd } from "@/lib/seo";
+
+export async function generateMetadata(
+  props: PageProps<"/">,
+): Promise<Metadata> {
+  const resolvedParams = await props.searchParams;
+  const pageParam =
+    typeof resolvedParams?.page === "string" ? resolvedParams.page : "1";
+  const page = Math.max(1, parseInt(pageParam, 10) || 1);
+
+  return {
+    title:
+      page > 1
+        ? `Page ${page} — Trending Adult Photos & Streaming Videos`
+        : `${SITE_NAME} | Trending Adult Photos & Streaming Videos`,
+    alternates: {
+      canonical: page > 1 ? `/?page=${page}` : "/",
+    },
+  };
+}
 
 export default function Home(props: PageProps<"/">) {
+  const websiteJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_NAME,
+    url: getAbsoluteUrl("/"),
+    potentialAction: {
+      "@type": "SearchAction",
+      target: {
+        "@type": "EntryPoint",
+        urlTemplate: `${getAbsoluteUrl("/search")}?q={search_term_string}`,
+      },
+      "query-input": "required name=search_term_string",
+    },
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(websiteJsonLd) }}
+      />
+      <h1 className="sr-only">
+        {SITE_NAME} — Trending Adult Photo Galleries &amp; HD Streaming Videos
+      </h1>
       <Suspense fallback={<HomeContentSkeleton />}>
         <HomeContent searchParams={props.searchParams} />
       </Suspense>
@@ -49,10 +92,6 @@ async function HomeContent({
   const currentPage = Math.max(1, parseInt(pageParam, 10) || 1);
   const pageSize = 12;
 
-  // Send 3 database queries in parallel using Promise.all
-  // 1. Latest paginated posts (uploadDate: -1)
-  // 2. Trending posts (stats.likes: -1)
-  // 3. Most viewed posts (stats.views: -1)
   const [paginatedData, trendingPosts, mostViewedPosts] = await Promise.all([
     getPaginatedPosts(currentPage, pageSize),
     getTrendingPosts(10),

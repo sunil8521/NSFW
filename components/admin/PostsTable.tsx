@@ -3,6 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminPostsQuery, adminStatsQuery } from "@/lib/queries/admin";
 import { getSafeImageUrl } from "@/lib/utils";
 import {
   Search,
@@ -15,14 +17,18 @@ import {
   Heart,
   Images,
   Film,
-  AlertTriangle,
 } from "lucide-react";
 import { deletePostAction } from "@/actions/admin";
 import { formatViews, formatDate } from "@/lib/utils";
 import type { Post } from "@/types/post";
 
-export default function PostsTable({ initialPosts }: { initialPosts: Post[] }) {
-  const [posts, setPosts] = useState<Post[]>(initialPosts);
+export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) {
+  const queryClient = useQueryClient();
+  const { data: posts = initialPosts || [] } = useQuery({
+    ...adminPostsQuery,
+    initialData: initialPosts,
+  });
+
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -47,11 +53,23 @@ export default function PostsTable({ initialPosts }: { initialPosts: Post[] }) {
     setDeletingId(id);
     setError(null);
 
+    // Optimistically update TanStack cache
+    const previousPosts = queryClient.getQueryData<Post[]>(adminPostsQuery.queryKey);
+    queryClient.setQueryData<Post[]>(adminPostsQuery.queryKey, (old) =>
+      old ? old.filter((p) => p.id !== id) : []
+    );
+
     try {
       await deletePostAction(id);
-      setPosts((prev) => prev.filter((p) => p.id !== id));
       setConfirmDeleteId(null);
+      // Invalidate queries in background
+      queryClient.invalidateQueries({ queryKey: ["admin", "posts"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
     } catch (err: any) {
+      // Rollback on error
+      if (previousPosts) {
+        queryClient.setQueryData(adminPostsQuery.queryKey, previousPosts);
+      }
       setError(err?.message || "Failed to delete post");
     } finally {
       setDeletingId(null);
@@ -135,15 +153,19 @@ export default function PostsTable({ initialPosts }: { initialPosts: Post[] }) {
                 <tr key={post.id} className="hover:bg-[#161616] transition-colors group">
                   <td className="py-3.5 pl-2">
                     <div className="flex items-center gap-3">
-                      <div className="relative w-14 h-10 rounded-lg overflow-hidden bg-black/40 border border-[#282828] shrink-0">
-                        <Image
-                          src={getSafeImageUrl(post.thumbnailUrl, true)}
-                          alt={post.title}
-                          fill
-                          unoptimized
-                          referrerPolicy="no-referrer"
-                          className="object-cover"
-                        />
+                      <div className="relative w-14 h-10 rounded-lg overflow-hidden bg-black/40 border border-[#282828] shrink-0 flex items-center justify-center">
+                        {post.thumbnailUrl || post.images?.[0] ? (
+                          <Image
+                            src={getSafeImageUrl(post.thumbnailUrl || post.images[0], true)}
+                            alt={post.title}
+                            fill
+                            unoptimized
+                            referrerPolicy="no-referrer"
+                            className="object-cover"
+                          />
+                        ) : (
+                          <Film className="w-4 h-4 text-zinc-500" />
+                        )}
                       </div>
                       <div className="min-w-0 max-w-xs sm:max-w-md">
                         <Link

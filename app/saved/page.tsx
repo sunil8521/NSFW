@@ -1,33 +1,44 @@
+import { Suspense } from "react";
 import { verifySession } from "@/lib/auth/dal";
 import { dbService } from "@/lib/db";
 import PostGrid from "@/components/PostGrid";
 import SectionTitle from "@/components/SectionTitle";
+import { GridSkeleton } from "@/components/ui/Skeleton";
 import Link from "next/link";
 import { FaBookmark, FaFire } from "react-icons/fa6";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "My Saved Collection — Desi Hot Pic",
+  title: "My Saved Collection",
   description: "View and manage your saved bookmarks",
+  robots: { index: false, follow: false },
 };
 
-export default async function SavedPostsPage() {
-  // Edge boundary is already guarded by proxy.ts, DAL guarantees user session
+export default function SavedPostsPage() {
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Static Header Shell */}
+      <SectionTitle as="h1">MY SAVED COLLECTION</SectionTitle>
+
+      {/* Dynamic Saved Collection Streamed Inside Suspense */}
+      <Suspense fallback={<GridSkeleton count={8} />}>
+        <SavedPostsContent />
+      </Suspense>
+    </div>
+  );
+}
+
+async function SavedPostsContent() {
   const session = await verifySession();
   const posts = await dbService.getSavedPostsForUser(session.user.id);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Header */}
-      <div className="space-y-2">
-        <SectionTitle>MY SAVED COLLECTION</SectionTitle>
-        <p className="text-xs text-[#737373]">
-          {posts.length} saved {posts.length === 1 ? "post" : "posts"} in your
-          private collection
-        </p>
-      </div>
+    <>
+      <p className="text-xs text-[#737373] -mt-4">
+        {posts.length} saved {posts.length === 1 ? "post" : "posts"} in your
+        private collection
+      </p>
 
-      {/* Grid or Empty */}
       {posts.length > 0 ? (
         <PostGrid posts={posts} />
       ) : (
@@ -52,6 +63,6 @@ export default async function SavedPostsPage() {
           </Link>
         </div>
       )}
-    </div>
+    </>
   );
 }
