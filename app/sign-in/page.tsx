@@ -9,6 +9,23 @@ import { FaArrowLeft } from "react-icons/fa6";
 import { FcGoogle } from "react-icons/fc";
 import { Loader2 } from "lucide-react";
 
+function formatAuthError(rawError: string | null, rawDesc: string | null): string | null {
+  const combined = `${rawError || ""} ${rawDesc || ""}`.toLowerCase();
+  if (!combined.trim()) return null;
+  if (combined.includes("banned")) {
+    const desc = rawDesc?.trim() || "";
+    const reasonMatch = /^banned:(.+)$/i.exec(desc);
+    const reason = reasonMatch?.[1]?.trim();
+    return reason
+      ? `Your account has been banned (${reason}) and cannot sign in.`
+      : "Your account has been banned and cannot sign in.";
+  }
+  if (combined.includes("access_denied")) {
+    return "Google sign-in was cancelled or denied.";
+  }
+  return "Sign-in could not be completed. Please try again.";
+}
+
 function SignInContent() {
   const searchParams = useSearchParams();
   const rawCallback = searchParams.get("callbackUrl") || "/";
@@ -17,17 +34,28 @@ function SignInContent() {
       ? "/"
       : rawCallback;
 
+  const urlError = formatAuthError(
+    searchParams.get("error"),
+    searchParams.get("error_description"),
+  );
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const displayError = error || urlError;
 
   const handleGoogleSignIn = async () => {
     try {
       setLoading(true);
       setError(null);
-      await authClient.signIn.social({
+      const res = await authClient.signIn.social({
         provider: "google",
         callbackURL: callbackUrl,
+        errorCallbackURL: "/sign-in",
       });
+      if (res?.error) {
+        setError(res.error.message || "Google sign-in failed.");
+        setLoading(false);
+      }
     } catch (err: any) {
       setError(err?.message || "Failed to initiate Google sign-in. Please try again.");
       setLoading(false);
@@ -65,9 +93,9 @@ function SignInContent() {
           </div>
 
           {/* Error Notice */}
-          {error && (
+          {displayError && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs text-center">
-              {error}
+              {displayError}
             </div>
           )}
 

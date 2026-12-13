@@ -3,8 +3,8 @@
 import { revalidatePath, updateTag } from "next/cache";
 import dns from "node:dns";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import { dbService } from "@/lib/db";
-import { recordAdminAuditLog } from "@/lib/db-helpers";
 import { sanitizeVideoError } from "@/services/video/errors";
 import { deleteStreamtapeFile } from "@/services/video/streamtape.service";
 import { deleteVidaraFile } from "@/services/video/vidara.service";
@@ -65,18 +65,10 @@ export async function deleteUploadedVideoAction(
       }
     }
 
-    const deleted = await dbService.deleteUploadedVideo(id);
-
-    if (deleted) {
-      await recordAdminAuditLog({
-        actorId: session.user.id,
-        actorEmail: session.user.email,
-        action: "video.delete",
-        targetType: "video",
-        targetId: id,
-        summary: `Deleted uploaded video "${video?.title || id}"`,
-      });
-    }
+    const deleted = await dbService.deleteUploadedVideo(id, {
+      actorId: session.user.id,
+      actorEmail: getSafeDisplayName(session.user),
+    });
 
     updateTag("admin-videos");
     updateTag("admin-audit");

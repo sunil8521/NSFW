@@ -12,24 +12,49 @@ export const metadata: Metadata = {
   description: "Manage and curate posts on Desi Hot Pic",
 };
 
-export default function AdminPostsPage() {
+const PAGE_SIZE = 10;
+
+export default function AdminPostsPage(props: PageProps<"/admin/posts">) {
   return (
     <Suspense fallback={<AdminPostsTableSkeleton />}>
-      <AdminPostsContent />
+      <AdminPostsContent searchParams={props.searchParams} />
     </Suspense>
   );
 }
 
-async function AdminPostsContent() {
+async function AdminPostsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   await requireAdmin();
+  const resolved = await searchParams;
+  const rawQuery = typeof resolved?.q === "string" ? resolved.q.trim() : "";
+  const rawCategory =
+    typeof resolved?.category === "string" && resolved.category.trim()
+      ? resolved.category.trim()
+      : "all";
+  const rawPage =
+    typeof resolved?.page === "string" ? parseInt(resolved.page, 10) : 1;
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+
   const queryClient = getQueryClient();
   await queryClient.prefetchQuery(
-    adminPaginatedPostsQuery({ page: 1, pageSize: 20 }),
+    adminPaginatedPostsQuery({
+      page,
+      pageSize: PAGE_SIZE,
+      query: rawQuery,
+      category: rawCategory,
+    }),
   );
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
-      <PostsTable />
+      <PostsTable
+        initialQuery={rawQuery}
+        initialCategory={rawCategory}
+        initialPage={page}
+      />
     </HydrationBoundary>
   );
 }

@@ -79,11 +79,11 @@ export async function getRelatedPosts(post: Post, limit = 6): Promise<Post[]> {
   return dbService.getRelatedPosts(post, limit);
 }
 
-export async function getSitemapData() {
+export async function getSitemapData(page = 1, pageSize = 5000) {
   "use cache";
   cacheLife("catalog");
-  cacheTag("posts");
-  return dbService.getSitemapEntries();
+  cacheTag("posts", `sitemap-p${page}`);
+  return dbService.getSitemapEntries(page, pageSize);
 }
 
 export function getAllCategories(): Category[] {

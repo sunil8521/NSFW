@@ -5,8 +5,14 @@ import { headers } from "next/headers";
 import { revalidatePath, updateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
+import { getSigningSecret } from "@/lib/age-gate";
 import { dbService } from "@/lib/db";
 import { checkRateLimit } from "@/lib/db-helpers";
+import {
+  VALID_REPORT_RESOLUTION_STATUSES,
+  validateComplianceReportFields,
+} from "@/lib/validation";
 import type { ReportTargetType } from "@/models";
 
 const ALLOWED_TARGETS = new Set<ReportTargetType>([
@@ -34,15 +40,23 @@ export async function submitReportAction(input: {
     return { success: false, error: "Please select or enter a valid reason." };
   }
 
-  const details = input.details?.trim().slice(0, 1500);
-  const contactEmail = input.contactEmail?.trim().slice(0, 180);
-  const targetUrl = input.targetUrl?.trim().slice(0, 500);
-
-  if (
-    (input.targetType === "dmca" || input.targetType === "takedown") &&
-    (!contactEmail || !contactEmail.includes("@"))
-  ) {
-    return { success: false, error: "A valid contact email is required." };
+  let validatedFields: {
+    contactEmail?: string;
+    targetUrl?: string;
+    details?: string;
+  };
+  try {
+    validatedFields = validateComplianceReportFields({
+      targetType: input.targetType,
+      contactEmail: input.contactEmail,
+      targetUrl: input.targetUrl,
+      details: input.details,
+    });
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Invalid report details.",
+    };
   }
 
   const hdrs = await headers();
@@ -51,7 +65,7 @@ export async function submitReportAction(input: {
     hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     hdrs.get("x-real-ip") ||
     "unknown";
-  const salt = process.env.BETTER_AUTH_SECRET || "zpo-report-salt";
+  const salt = getSigningSecret();
   const reporterKey = session?.user?.id
     ? `u:${session.user.id}`
     : `ip:${crypto.createHash("sha256").update(`${salt}:${ip}`).digest("hex").slice(0, 24)}`;
@@ -71,10 +85,10 @@ export async function submitReportAction(input: {
       commentId: input.commentId,
       reporterUserId: session?.user?.id,
       reporterKey,
-      contactEmail,
-      targetUrl,
+      contactEmail: validatedFields.contactEmail,
+      targetUrl: validatedFields.targetUrl,
       reason,
-      details,
+      details: validatedFields.details,
     });
 
     updateTag("admin-reports");
@@ -108,10 +122,14 @@ export async function resolveAdminReportAction(input: {
   deleteTarget?: boolean;
 }) {
   const session = await requireAdmin();
+  if (!VALID_REPORT_RESOLUTION_STATUSES.has(input.nextStatus)) {
+    throw new Error("Invalid report status");
+  }
+
   const ok = await dbService.resolveAdminReport({
     reportId: input.reportId,
     adminId: session.user.id,
-    adminEmail: session.user.email,
+    adminEmail: getSafeDisplayName(session.user),
     nextStatus: input.nextStatus,
     adminNotes: input.adminNotes,
     deleteTarget: Boolean(input.deleteTarget),

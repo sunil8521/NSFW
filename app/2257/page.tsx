@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { FaShieldHalved, FaEnvelope, FaChevronRight, FaHouse } from "react-icons/fa6";
 import type { Metadata } from "next";
+import { CONTACT_EMAIL, SITE_NAME } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "18 U.S.C. 2257 Compliance — Desi Hot Pic",
-  description:
-    "18 U.S.C. 2257 record-keeping requirements compliance statement and custodian of records for Desi Hot Pic.",
+  title: `18 U.S.C. 2257 Compliance — ${SITE_NAME}`,
+  description: `18 U.S.C. 2257 record-keeping requirements compliance statement and custodian of records for ${SITE_NAME}.`,
 };
 
 export default function RecordKeepingPage() {
@@ -65,15 +65,15 @@ export default function RecordKeepingPage() {
             maintained and kept by the Custodian of Records:
           </p>
           <div className="p-3.5 rounded-lg bg-[#111] border border-[#222] text-xs space-y-1 font-mono text-zinc-300">
-            <p className="font-bold text-white">Desi Hot Pic Compliance Department</p>
+            <p className="font-bold text-white">{SITE_NAME} Compliance Department</p>
             <p>Records Custodian Office</p>
             <p>
               Email:{" "}
               <a
-                href="mailto:contact@desihotpic.com"
+                href={`mailto:${CONTACT_EMAIL}`}
                 className="text-accent hover:underline font-semibold"
               >
-                contact@desihotpic.com
+                {CONTACT_EMAIL}
               </a>
             </p>
           </div>

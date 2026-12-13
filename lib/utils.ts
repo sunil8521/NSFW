@@ -57,7 +57,6 @@ export function getSafeImageUrl(
 const OPTIMIZED_IMAGE_HOSTS = [
   "imagetwist.com",
   "thumb.tapecontent.net",
-  "lh3.googleusercontent.com",
 ];
 
 /**

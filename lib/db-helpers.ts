@@ -183,6 +183,7 @@ export async function recordAdminAuditLog({
   targetType,
   targetId,
   summary,
+  session,
 }: {
   actorId: string;
   actorEmail: string;
@@ -190,17 +191,36 @@ export async function recordAdminAuditLog({
   targetType: string;
   targetId: string;
   summary: string;
+  session?: ClientSession;
 }) {
   const actorObj = toObjectId(actorId);
-  if (!actorObj) return;
+  if (!actorObj) {
+    throw new Error(`Invalid admin actorId for audit log (${action})`);
+  }
 
   await connectMongoose();
-  await AdminAuditLogModel.create({
-    actor: actorObj,
-    actorEmail,
-    action,
-    targetType,
-    targetId,
-    summary,
-  }).catch(() => null);
+  try {
+    await AdminAuditLogModel.create(
+      [
+        {
+          actor: actorObj,
+          actorEmail,
+          action,
+          targetType,
+          targetId,
+          summary,
+        },
+      ],
+      session ? { session } : undefined,
+    );
+  } catch (err) {
+    console.error("[AUDIT_LOG_FAILURE]", {
+      action,
+      targetType,
+      targetId,
+      actorEmail,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
+  }
 }

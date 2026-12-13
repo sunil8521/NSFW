@@ -6,14 +6,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminReportsQuery } from "@/lib/queries/admin";
 import { resolveAdminReportAction } from "@/actions/reports";
 import { formatDate } from "@/lib/utils";
+import AdminPaginationBar from "./AdminPaginationBar";
 import {
   Flag,
   CheckCircle2,
   XCircle,
   Trash2,
   ExternalLink,
-  ChevronLeft,
-  ChevronRight,
   Loader2,
 } from "lucide-react";
 
@@ -269,33 +268,15 @@ export default function AdminReportsClient() {
         )}
       </div>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-xs text-zinc-400">
-          <span>
-            Page {currentPage} of {totalPages}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={currentPage <= 1 || isFetching}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1a1a1a] hover:bg-[#222] border border-[#2a2a2a] disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              Prev
-            </button>
-            <button
-              type="button"
-              disabled={currentPage >= totalPages || isFetching}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1a1a1a] hover:bg-[#222] border border-[#2a2a2a] disabled:opacity-40 cursor-pointer"
-            >
-              Next
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      <AdminPaginationBar
+        currentPage={currentPage}
+        totalPages={totalPages}
+        totalItems={total}
+        pageSize={20}
+        itemLabel="reports"
+        isFetching={isFetching}
+        onPageChange={setPage}
+      />
     </div>
   );
 }

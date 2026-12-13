@@ -175,22 +175,12 @@ export default function Header() {
                     className="shrink-0 flex items-center gap-2 p-1 sm:px-2.5 sm:py-1 rounded-full bg-[#141414] border border-[#262626] hover:border-accent/40 transition-colors"
                   >
                     <div className="w-7 h-7 rounded-full overflow-hidden bg-accent/20 border border-accent/30 flex items-center justify-center shrink-0">
-                      {session.user.image ? (
-                        <Image
-                          src={session.user.image}
-                          alt={session.user.name || "User"}
-                          width={28}
-                          height={28}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-xs font-bold text-accent">
-                          {(session.user.name || "U")[0].toUpperCase()}
-                        </span>
-                      )}
+                      <span className="text-xs font-bold text-accent">
+                        {(session.user.name || "A")[0].toUpperCase()}
+                      </span>
                     </div>
-                    <span className="hidden sm:inline text-xs font-semibold text-zinc-200 max-w-[100px] truncate">
-                      {session.user.name?.split(" ")[0]}
+                    <span className="hidden sm:inline text-xs font-semibold text-zinc-200 max-w-[110px] truncate">
+                      {session.user.name}
                     </span>
                     <ChevronDown className="hidden sm:block w-3.5 h-3.5 text-zinc-500" />
                   </button>
@@ -203,7 +193,9 @@ export default function Header() {
                           {session.user.name}
                         </p>
                         <p className="text-[10px] text-zinc-500 truncate">
-                          {session.user.email}
+                          {(session.user as { u?: number }).u === 1
+                            ? "Administrator"
+                            : "Anonymous Member"}
                         </p>
                       </div>
 
@@ -217,8 +209,7 @@ export default function Header() {
                           <span>My Bookmarks</span>
                         </Link>
 
-                        {((session.user as any).u === 1 ||
-                          session.user.email === "sunilmaharana.0x@gmail.com") && (
+                        {(session.user as { u?: number }).u === 1 && (
                           <Link
                             href="/admin"
                             onClick={() => setUserDropdownOpen(false)}

@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { FaShieldHalved, FaEnvelope, FaChevronRight, FaHouse } from "react-icons/fa6";
 import type { Metadata } from "next";
+import { CONTACT_EMAIL, SITE_NAME } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — Desi Hot Pic",
-  description: "Privacy policy and cookies usage for Desi Hot Pic.",
+  title: `Privacy Policy — ${SITE_NAME}`,
+  description: `Privacy policy and cookies usage for ${SITE_NAME}.`,
 };
 
 export default function PrivacyPage() {
@@ -64,10 +65,10 @@ export default function PrivacyPage() {
           </p>
           <div className="pt-1 font-mono text-xs">
             <a
-              href="mailto:contact@desihotpic.com"
+              href={`mailto:${CONTACT_EMAIL}`}
               className="text-accent hover:underline font-semibold"
             >
-              contact@desihotpic.com
+              {CONTACT_EMAIL}
             </a>
           </div>
         </div>

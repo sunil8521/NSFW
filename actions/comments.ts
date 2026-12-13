@@ -5,6 +5,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { dbService, type CommentItem, type PaginatedCommentsResult } from "@/lib/db";
 import { checkRateLimit } from "@/lib/db-helpers";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 
 const MAX_COMMENT_LENGTH = 1000;
 
@@ -76,8 +77,8 @@ export async function addCommentAction(
     const comment = await dbService.addComment(
       postId,
       session.user.id,
-      session.user.name || "Anonymous",
-      session.user.image || null,
+      getSafeDisplayName(session.user),
+      null,
       trimmed,
     );
 

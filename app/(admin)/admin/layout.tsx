@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import AdminShell from "@/components/admin/AdminShell";
 import type { Metadata } from "next";
 
@@ -23,7 +24,7 @@ function AdminUserFallback() {
 
 async function AdminUserFooter() {
   const session = await requireAdmin();
-  const userName = session.user.name || session.user.email;
+  const userName = getSafeDisplayName(session.user);
 
   return (
     <div className="flex items-center gap-3">

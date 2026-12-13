@@ -1,6 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { validatePostPayload, slugifyText } from "../lib/validation";
+import {
+  buildVideoJobRetryClaimFilter,
+  shouldCountMetricWithinWindow,
+  SIX_HOURS_MS,
+  slugifyText,
+  VALID_REPORT_RESOLUTION_STATUSES,
+  validateComplianceReportFields,
+  validatePostPayload,
+  VIDEO_JOB_LEASE_MS,
+} from "../lib/validation";
 import {
   detectImageExtension,
   sanitizeImageFilename,
@@ -12,6 +21,7 @@ import {
   sanitizeVideoError,
 } from "../services/video/errors";
 import { hasValidVideoSignature } from "../services/video/validation";
+import { generateAdultAlias, getSafeDisplayName } from "../lib/alias-generator";
 
 describe("Post payload validation", () => {
   it("normalizes valid post input and deduplicates tags & images", () => {
@@ -110,6 +120,77 @@ describe("Post payload validation", () => {
   });
 });
 
+describe("Rolling metrics window, compliance validation, and upload lease recovery", () => {
+  it("enforces true rolling 6-hour deduplication instead of fixed boundaries", () => {
+    const first = new Date("2026-12-13T05:59:50.000Z");
+    const tenSecLaterAcrossBoundary = new Date("2026-12-13T06:00:00.000Z").getTime();
+    const justBeforeSixHours = first.getTime() + SIX_HOURS_MS - 1;
+    const atSixHours = first.getTime() + SIX_HOURS_MS;
+
+    assert.equal(shouldCountMetricWithinWindow(null, tenSecLaterAcrossBoundary), true);
+    assert.equal(
+      shouldCountMetricWithinWindow(first, tenSecLaterAcrossBoundary),
+      false,
+    );
+    assert.equal(shouldCountMetricWithinWindow(first, justBeforeSixHours), false);
+    assert.equal(shouldCountMetricWithinWindow(first, atSixHours), true);
+  });
+
+  it("validates DMCA/takedown email, targetUrl protocol, details, and moderation status", () => {
+    assert.throws(
+      () =>
+        validateComplianceReportFields({
+          targetType: "dmca",
+          contactEmail: "not-an-email",
+          targetUrl: "https://example.com/post/1",
+          details: "Copyrighted photo set belongs to me.",
+        }),
+      /valid contact email/,
+    );
+
+    assert.throws(
+      () =>
+        validateComplianceReportFields({
+          targetType: "takedown",
+          contactEmail: "legal@example.com",
+          targetUrl: "javascript:alert(1)",
+          details: "Please remove unauthorized personal image.",
+        }),
+      /valid http/,
+    );
+
+    assert.throws(
+      () =>
+        validateComplianceReportFields({
+          targetType: "takedown",
+          contactEmail: "legal@example.com",
+          targetUrl: "https://example.com/post/1",
+          details: "short",
+        }),
+      /at least 10 characters/,
+    );
+
+    const valid = validateComplianceReportFields({
+      targetType: "dmca",
+      contactEmail: "legal@example.com",
+      targetUrl: "https://example.com/post/1",
+      details: "Original copyrighted video hosted without authorization.",
+    });
+    assert.equal(valid.contactEmail, "legal@example.com");
+    assert.equal(VALID_REPORT_RESOLUTION_STATUSES.has("resolved"), true);
+    assert.equal(VALID_REPORT_RESOLUTION_STATUSES.has("open" as never), false);
+  });
+
+  it("builds lease-aware claim filters for crashed/stale video upload recovery", () => {
+    const now = new Date("2026-12-13T12:00:00.000Z");
+    const filter = buildVideoJobRetryClaimFilter("job1", "abcsha", now, VIDEO_JOB_LEASE_MS);
+    const orList = filter.$or as Array<Record<string, unknown>>;
+    assert.equal(orList.length, 2);
+    assert.deepEqual(orList[0], { status: { $in: ["failed", "pending"] } });
+    assert.deepEqual(orList[1].status, { $in: ["uploading", "retrying", "verifying"] });
+  });
+});
+
 describe("Media magic bytes & retry classification", () => {
   it("detects PNG, JPEG, GIF, WebP magic headers and rejects forged files", () => {
     const png = Buffer.from([
@@ -169,5 +250,22 @@ describe("Media magic bytes & retry classification", () => {
       sanitizeErrorMessage(new Error("Bearer my-jwt-token failed")),
       "Bearer [REDACTED] failed",
     );
+  });
+});
+
+describe("Adult anonymous handle generation & privacy helpers", () => {
+  it("generates anonymous adult handles without email/PII characters", () => {
+    const a1 = generateAdultAlias();
+    const a2 = generateAdultAlias();
+    assert.match(a1, /^[A-Z][a-z]+[A-Za-z]+\d{2,3}$/);
+    assert.equal(a1.includes("@"), false);
+    assert.notEqual(a1, a2);
+  });
+
+  it("never falls back to email-looking display names", () => {
+    assert.equal(getSafeDisplayName({ name: "VelvetSiren42", u: 0 }), "VelvetSiren42");
+    assert.equal(getSafeDisplayName({ name: "user@gmail.com", u: 1 }), "Admin");
+    const memberFallback = getSafeDisplayName({ name: "someone@gmail.com", u: 0 });
+    assert.equal(memberFallback.includes("@"), false);
   });
 });

@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { X, LogIn, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
@@ -126,26 +125,16 @@ export default function MobileNavigation({
             <div className="space-y-3">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-full overflow-hidden bg-accent/20 border border-accent/40 flex items-center justify-center shrink-0">
-                  {session.user.image ? (
-                    <Image
-                      src={session.user.image}
-                      alt={session.user.name || "User"}
-                      width={32}
-                      height={32}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-xs font-bold text-accent">
-                      {(session.user.name || "U")[0].toUpperCase()}
-                    </span>
-                  )}
+                  <span className="text-xs font-bold text-accent">
+                    {(session.user.name || "A")[0].toUpperCase()}
+                  </span>
                 </div>
                 <div className="min-w-0 flex-1 text-xs">
                   <p className="font-semibold text-white truncate">
                     {session.user.name}
                   </p>
                   <p className="text-[10px] text-zinc-500 truncate">
-                    {session.user.email}
+                    Anonymous Member
                   </p>
                 </div>
               </div>

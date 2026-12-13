@@ -50,11 +50,11 @@ export default function AdminSidebar({
       queryClient.prefetchQuery(adminPaginatedPostsQuery({ page: 1, pageSize: 6 }));
       queryClient.prefetchQuery(adminAuditLogsQuery);
     } else if (href === "/admin/posts") {
-      queryClient.prefetchQuery(adminPaginatedPostsQuery({ page: 1, pageSize: 20 }));
+      queryClient.prefetchQuery(adminPaginatedPostsQuery({ page: 1, pageSize: 10 }));
     } else if (href === "/admin/reports") {
       queryClient.prefetchQuery(adminReportsQuery("open", 1));
     } else if (href === "/admin/users") {
-      queryClient.prefetchQuery(adminUsersQuery({ page: 1, pageSize: 20 }));
+      queryClient.prefetchQuery(adminUsersQuery({ page: 1, pageSize: 10 }));
     } else if (href === "/admin/posts/new") {
       queryClient.prefetchQuery(adminImagesQuery);
       queryClient.prefetchQuery(adminVideosQuery);

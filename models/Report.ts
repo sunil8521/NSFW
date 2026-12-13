@@ -54,7 +54,16 @@ const ReportSchema = new Schema<ReportDocument>(
 
 ReportSchema.index({ status: 1, createdAt: -1 });
 ReportSchema.index({ targetType: 1, status: 1 });
-ReportSchema.index({ reporterKey: 1, targetType: 1, post: 1, comment: 1 });
+ReportSchema.index(
+  { reporterKey: 1, targetType: 1, post: 1, comment: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: "open",
+      targetType: { $in: ["post", "comment"] },
+    },
+  },
+);
 
 export const ReportModel: Model<ReportDocument> =
   (mongoose.models.Report as Model<ReportDocument> | undefined) ||

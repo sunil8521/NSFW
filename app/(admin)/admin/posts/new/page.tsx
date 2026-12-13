@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import dynamic from "next/dynamic";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import { getQueryClient } from "@/lib/query-client";
 import { adminImagesQuery, adminVideosQuery } from "@/lib/queries/admin";
 import { AdminUploadSkeleton } from "@/components/ui/Skeleton";
@@ -34,7 +35,7 @@ async function NewPostContent() {
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
       <PostForm
-        adminName={session.user.name || session.user.email}
+        adminName={getSafeDisplayName(session.user)}
         isEdit={false}
       />
     </HydrationBoundary>

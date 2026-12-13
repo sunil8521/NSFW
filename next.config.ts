@@ -68,10 +68,6 @@ const nextConfig: NextConfig = {
         protocol: "https",
         hostname: "thumb.tapecontent.net",
       },
-      {
-        protocol: "https",
-        hostname: "lh3.googleusercontent.com",
-      },
     ],
   },
 };

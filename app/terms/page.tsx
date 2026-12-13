@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { FaShieldHalved, FaChevronRight, FaHouse } from "react-icons/fa6";
 import type { Metadata } from "next";
+import { SITE_NAME } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Terms of Service — Desi Hot Pic",
-  description: "User agreement and terms of service for Desi Hot Pic.",
+  title: `Terms of Service — ${SITE_NAME}`,
+  description: `User agreement and terms of service for ${SITE_NAME}.`,
 };
 
 export default function TermsPage() {

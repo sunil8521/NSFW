@@ -20,7 +20,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 1,
     },
     ...[
-      "/age-verification",
       "/2257",
       "/dmca",
       "/privacy",

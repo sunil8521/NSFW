@@ -2,11 +2,11 @@ import Link from "next/link";
 import { FaShieldHalved, FaEnvelope, FaChevronRight, FaHouse } from "react-icons/fa6";
 import type { Metadata } from "next";
 import ComplianceTicketForm from "@/components/ComplianceTicketForm";
+import { CONTACT_EMAIL, SITE_NAME } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "DMCA Notice — Desi Hot Pic",
-  description:
-    "Digital Millennium Copyright Act (DMCA) notice and designated agent information for Desi Hot Pic.",
+  title: `DMCA Notice — ${SITE_NAME}`,
+  description: `Digital Millennium Copyright Act (DMCA) notice and designated agent information for ${SITE_NAME}.`,
 };
 
 export default function DmcaPage() {
@@ -85,17 +85,10 @@ export default function DmcaPage() {
           </p>
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 pt-1 font-mono text-xs">
             <a
-              href="mailto:contact@desihotpic.com"
+              href={`mailto:${CONTACT_EMAIL}`}
               className="text-accent hover:underline font-semibold"
             >
-              contact@desihotpic.com
-            </a>
-            <span className="text-zinc-600 hidden sm:inline">&bull;</span>
-            <a
-              href="mailto:sunilmaharana.0x@gmail.com"
-              className="text-zinc-400 hover:text-white"
-            >
-              sunilmaharana.0x@gmail.com
+              {CONTACT_EMAIL}
             </a>
           </div>
         </div>

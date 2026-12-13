@@ -1,6 +1,11 @@
-import { Types } from "mongoose";
+import mongoose, { Types, type ClientSession } from "mongoose";
 import type { Post } from "@/types/post";
 import { connectMongoose } from "./mongoose";
+import {
+  shouldCountMetricWithinWindow,
+  SIX_HOURS_MS,
+  VALID_REPORT_RESOLUTION_STATUSES,
+} from "./validation";
 import {
   AdminAuditLogModel,
   CommentModel,
@@ -112,9 +117,12 @@ export interface CreatePostInput extends Omit<Post, "id" | "stats"> {
 }
 
 type PostFilter = Record<string, unknown>;
-type PostSort = Record<string, 1 | -1>;
+type PostSort = Record<string, 1 | -1 | { $meta: "textScore" }>;
 
-const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+export interface AuditContext {
+  actorId: string;
+  actorEmail: string;
+}
 
 function getUtcDateKey(offsetDays = 0): string {
   const d = new Date(Date.now() - offsetDays * 86400 * 1000);
@@ -134,11 +142,37 @@ function buildSearchFilter(query: string): PostFilter {
   };
 }
 
+async function deletePostCascadeInSession(
+  postObjectId: Types.ObjectId,
+  session: ClientSession,
+  preserveReportId?: Types.ObjectId,
+): Promise<boolean> {
+  const res = await PostModel.deleteOne({ _id: postObjectId }, { session });
+  if (res.deletedCount === 0) return false;
+
+  await Promise.all([
+    LikeModel.deleteMany({ post: postObjectId }, { session }),
+    CommentModel.deleteMany({ post: postObjectId }, { session }),
+    SavedPostModel.deleteMany({ post: postObjectId }, { session }),
+    PostViewModel.deleteMany({ post: postObjectId }, { session }),
+    DailyMetricModel.deleteMany({ post: postObjectId }, { session }),
+    ReportModel.deleteMany(
+      {
+        post: postObjectId,
+        ...(preserveReportId ? { _id: { $ne: preserveReportId } } : {}),
+      },
+      { session },
+    ),
+  ]);
+  return true;
+}
+
 async function queryPaginatedPosts(
   filter: PostFilter,
   sort: PostSort,
   page = 1,
   pageSize = 12,
+  projection?: Record<string, unknown>,
 ): Promise<PaginatedPostsResult> {
   await connectMongoose();
   const safePageSize = Math.min(Math.max(1, pageSize), 48);
@@ -147,7 +181,7 @@ async function queryPaginatedPosts(
   const validPage = Math.max(1, Math.min(page, totalPages));
   const skip = (validPage - 1) * safePageSize;
 
-  const docs = await PostModel.find(filter)
+  const docs = await PostModel.find(filter, projection)
     .sort(sort)
     .skip(skip)
     .limit(safePageSize)
@@ -307,10 +341,23 @@ export const dbService = {
 
   async searchPosts(query: string): Promise<Post[]> {
     await connectMongoose();
-    const trimmed = query.trim().toLowerCase();
+    const trimmed = query.trim().slice(0, 120);
     if (!trimmed) return [];
 
-    const docs = await PostModel.find(buildSearchFilter(trimmed))
+    const textDocs = await PostModel.find(
+      { $text: { $search: trimmed } },
+      { score: { $meta: "textScore" } },
+    )
+      .sort({ score: { $meta: "textScore" }, uploadDate: -1 })
+      .limit(50)
+      .populate("uploaderUser", "name")
+      .lean<PostDocument[]>();
+
+    if (textDocs.length > 0) {
+      return textDocs.map(serializePost);
+    }
+
+    const docs = await PostModel.find(buildSearchFilter(trimmed.toLowerCase()))
       .sort({ uploadDate: -1 })
       .limit(50)
       .populate("uploaderUser", "name")
@@ -325,9 +372,21 @@ export const dbService = {
     pageSize = 12,
   ): Promise<PaginatedPostsResult> {
     await connectMongoose();
-    const trimmed = searchQuery.trim();
+    const trimmed = searchQuery.trim().slice(0, 120);
     if (!trimmed) {
       return { posts: [], total: 0, totalPages: 1, currentPage: 1 };
+    }
+
+    const textFilter: PostFilter = { $text: { $search: trimmed } };
+    const textTotal = await PostModel.countDocuments(textFilter);
+    if (textTotal > 0) {
+      return queryPaginatedPosts(
+        textFilter,
+        { score: { $meta: "textScore" }, uploadDate: -1 },
+        page,
+        pageSize,
+        { score: { $meta: "textScore" } },
+      );
     }
 
     return queryPaginatedPosts(
@@ -359,98 +418,147 @@ export const dbService = {
   },
 
   // ─── POST MUTATIONS (ADMIN) ───────────────────────
-  async createPost(postData: CreatePostInput): Promise<Post> {
-    await connectMongoose();
+  async createPost(
+    postData: CreatePostInput,
+    audit?: AuditContext,
+  ): Promise<Post> {
     const uploaderUserId = postData.uploaderUser
       ? toObjectId(postData.uploaderUser)
       : null;
 
-    const created = await PostModel.create({
-      title: postData.title,
-      slug: postData.slug,
-      description: postData.description,
-      category: postData.category,
-      tags: postData.tags,
-      uploader: postData.uploader,
-      ...(uploaderUserId ? { uploaderUser: uploaderUserId } : {}),
-      uploadDate: postData.uploadDate,
-      thumbnailUrl: postData.thumbnailUrl,
-      images: postData.images,
-      videoLinks: postData.videoLinks,
-      stats: {
-        views: postData.stats?.views ?? 0,
-        plays: postData.stats?.plays ?? 0,
-        likes: postData.stats?.likes ?? 0,
-        comments: postData.stats?.comments ?? 0,
-        photoCount: postData.images?.length ?? 0,
-        videoCount: postData.videoLinks?.length ?? 0,
-      },
-      createdAt: new Date().toISOString(),
+    const createdDoc = await withTransaction(async (session) => {
+      const [created] = await PostModel.create(
+        [
+          {
+            title: postData.title,
+            slug: postData.slug,
+            description: postData.description,
+            category: postData.category,
+            tags: postData.tags,
+            uploader: postData.uploader,
+            ...(uploaderUserId ? { uploaderUser: uploaderUserId } : {}),
+            uploadDate: postData.uploadDate,
+            thumbnailUrl: postData.thumbnailUrl,
+            images: postData.images,
+            videoLinks: postData.videoLinks,
+            stats: {
+              views: postData.stats?.views ?? 0,
+              plays: postData.stats?.plays ?? 0,
+              likes: postData.stats?.likes ?? 0,
+              comments: postData.stats?.comments ?? 0,
+              photoCount: postData.images?.length ?? 0,
+              videoCount: postData.videoLinks?.length ?? 0,
+            },
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        { session },
+      );
+
+      if (audit) {
+        await recordAdminAuditLog({
+          actorId: audit.actorId,
+          actorEmail: audit.actorEmail,
+          action: "post.create",
+          targetType: "post",
+          targetId: created._id.toString(),
+          summary: `Created post "${postData.title}" (${postData.category})`,
+          session,
+        });
+      }
+
+      return created;
     });
 
     if (uploaderUserId) {
-      await created.populate("uploaderUser", "name");
+      await createdDoc.populate("uploaderUser", "name");
     }
 
-    return serializePost(created.toObject() as PostDocument);
+    return serializePost(createdDoc.toObject() as PostDocument);
   },
 
-  async updatePost(id: string, postData: Partial<Post>): Promise<Post | null> {
+  async updatePost(
+    id: string,
+    postData: Partial<Post>,
+    audit?: AuditContext,
+  ): Promise<Post | null> {
     const postObjectId = toObjectId(id);
     if (!postObjectId) return null;
 
-    await connectMongoose();
-    const current = await this.getPostById(id);
-    if (!current) return null;
+    return withTransaction(async (session) => {
+      const current = await PostModel.findById(postObjectId)
+        .select("stats")
+        .session(session)
+        .lean<{ stats?: Post["stats"] } | null>();
+      if (!current) return null;
 
-    const updatedStats = {
-      ...current.stats,
-      ...(postData.stats || {}),
-      photoCount: postData.images
-        ? postData.images.length
-        : current.stats.photoCount,
-      videoCount: postData.videoLinks
-        ? postData.videoLinks.length
-        : current.stats.videoCount,
-    };
+      const updatedStats = {
+        views: current.stats?.views ?? 0,
+        plays: current.stats?.plays ?? 0,
+        likes: current.stats?.likes ?? 0,
+        comments: current.stats?.comments ?? 0,
+        ...(postData.stats || {}),
+        photoCount: postData.images
+          ? postData.images.length
+          : (current.stats?.photoCount ?? 0),
+        videoCount: postData.videoLinks
+          ? postData.videoLinks.length
+          : (current.stats?.videoCount ?? 0),
+      };
 
-    const { id: _ignoredId, ...fields } = postData;
-    const updatedDoc = await PostModel.findByIdAndUpdate(
-      postObjectId,
-      {
-        $set: {
-          ...fields,
-          stats: updatedStats,
-          updatedAt: new Date().toISOString(),
+      const { id: _ignoredId, ...fields } = postData;
+      const updatedDoc = await PostModel.findByIdAndUpdate(
+        postObjectId,
+        {
+          $set: {
+            ...fields,
+            stats: updatedStats,
+            updatedAt: new Date().toISOString(),
+          },
         },
-      },
-      { returnDocument: "after" },
-    )
-      .populate("uploaderUser", "name")
-      .lean<PostDocument | null>();
+        { returnDocument: "after", session },
+      )
+        .populate("uploaderUser", "name")
+        .lean<PostDocument | null>();
 
-    return updatedDoc ? serializePost(updatedDoc) : null;
+      if (!updatedDoc) return null;
+
+      if (audit) {
+        await recordAdminAuditLog({
+          actorId: audit.actorId,
+          actorEmail: audit.actorEmail,
+          action: "post.update",
+          targetType: "post",
+          targetId: id,
+          summary: `Updated post "${updatedDoc.title}"`,
+          session,
+        });
+      }
+
+      return serializePost(updatedDoc);
+    });
   },
 
-  async deletePost(id: string): Promise<boolean> {
+  async deletePost(id: string, audit?: AuditContext): Promise<boolean> {
     const postObjectId = toObjectId(id);
     if (!postObjectId) return false;
 
     return withTransaction(async (session) => {
-      const res = await PostModel.deleteOne(
-        { _id: postObjectId },
-        { session },
-      );
-      if (res.deletedCount === 0) return false;
+      const deleted = await deletePostCascadeInSession(postObjectId, session);
+      if (!deleted) return false;
 
-      await Promise.all([
-        LikeModel.deleteMany({ post: postObjectId }, { session }),
-        CommentModel.deleteMany({ post: postObjectId }, { session }),
-        SavedPostModel.deleteMany({ post: postObjectId }, { session }),
-        PostViewModel.deleteMany({ post: postObjectId }, { session }),
-        DailyMetricModel.deleteMany({ post: postObjectId }, { session }),
-        ReportModel.deleteMany({ post: postObjectId }, { session }),
-      ]);
+      if (audit) {
+        await recordAdminAuditLog({
+          actorId: audit.actorId,
+          actorEmail: audit.actorEmail,
+          action: "post.delete",
+          targetType: "post",
+          targetId: id,
+          summary: `Deleted post ${id}`,
+          session,
+        });
+      }
+
       return true;
     });
   },
@@ -464,18 +572,68 @@ export const dbService = {
     const postObjectId = toObjectId(postId);
     if (!postObjectId || !visitorKey) return false;
 
-    await connectMongoose();
-    const postExists = await PostModel.exists({ _id: postObjectId });
-    if (!postExists) return false;
-
-    const windowBucket = Math.floor(Date.now() / SIX_HOURS_MS);
     try {
-      await PostViewModel.create({
-        post: postObjectId,
-        visitorKey,
-        kind,
-        windowBucket,
-        createdAt: new Date(),
+      return await withTransaction(async (session) => {
+        const postExists = await PostModel.exists({ _id: postObjectId }).session(
+          session,
+        );
+        if (!postExists) return false;
+
+        const now = new Date();
+        const existing = await PostViewModel.findOne({
+          post: postObjectId,
+          visitorKey,
+          kind,
+        }).session(session);
+
+        if (existing) {
+          if (
+            !shouldCountMetricWithinWindow(
+              existing.lastCountedAt,
+              now.getTime(),
+              SIX_HOURS_MS,
+            )
+          ) {
+            return false;
+          }
+          await PostViewModel.updateOne(
+            { _id: existing._id },
+            { $set: { lastCountedAt: now, createdAt: now } },
+            { session },
+          );
+        } else {
+          await PostViewModel.create(
+            [
+              {
+                post: postObjectId,
+                visitorKey,
+                kind,
+                lastCountedAt: now,
+                createdAt: now,
+              },
+            ],
+            { session },
+          );
+        }
+
+        const field = kind === "play" ? "stats.plays" : "stats.views";
+        const dailyField = kind === "play" ? "plays" : "views";
+        const todayKey = getUtcDateKey(0);
+
+        await Promise.all([
+          PostModel.updateOne(
+            { _id: postObjectId },
+            { $inc: { [field]: 1 } },
+            { session },
+          ),
+          DailyMetricModel.updateOne(
+            { date: todayKey, post: postObjectId },
+            { $inc: { [dailyField]: 1 } },
+            { upsert: true, session },
+          ),
+        ]);
+
+        return true;
       });
     } catch (err) {
       if (isDuplicateKeyError(err)) {
@@ -483,21 +641,6 @@ export const dbService = {
       }
       throw err;
     }
-
-    const field = kind === "play" ? "stats.plays" : "stats.views";
-    const dailyField = kind === "play" ? "plays" : "views";
-    const todayKey = getUtcDateKey(0);
-
-    await Promise.all([
-      PostModel.updateOne({ _id: postObjectId }, { $inc: { [field]: 1 } }),
-      DailyMetricModel.updateOne(
-        { date: todayKey, post: postObjectId },
-        { $inc: { [dailyField]: 1 } },
-        { upsert: true },
-      ),
-    ]);
-
-    return true;
   },
 
   async incrementPostViews(
@@ -508,14 +651,27 @@ export const dbService = {
     return this.incrementPostMetrics(postId, visitorKey, "view");
   },
 
-  async getSitemapEntries(): Promise<{
+  async getSitemapEntries(
+    page = 1,
+    pageSize = 5000,
+  ): Promise<{
     posts: { id: string; lastModified: string }[];
     tags: string[];
+    totalPosts: number;
+    totalPages: number;
+    currentPage: number;
   }> {
     await connectMongoose();
+    const safeLimit = Math.min(Math.max(1, pageSize), 5000);
+    const totalPosts = await PostModel.countDocuments({});
+    const totalPages = Math.max(1, Math.ceil(totalPosts / safeLimit));
+    const currentPage = Math.max(1, Math.min(page, totalPages));
+    const skip = (currentPage - 1) * safeLimit;
+
     const docs = await PostModel.find({})
       .sort({ uploadDate: -1 })
-      .limit(5000)
+      .skip(skip)
+      .limit(safeLimit)
       .select("_id uploadDate updatedAt tags")
       .lean<
         {
@@ -541,6 +697,9 @@ export const dbService = {
     return {
       posts,
       tags: Array.from(tagSet).slice(0, 2000),
+      totalPosts,
+      totalPages,
+      currentPage,
     };
   },
 
@@ -955,32 +1114,38 @@ export const dbService = {
     const commentObj = commentId ? toObjectId(commentId) : null;
     const reporterObj = reporterUserId ? toObjectId(reporterUserId) : null;
 
-    const existing = await ReportModel.findOne({
-      reporterKey,
-      targetType,
-      post: postObj,
-      comment: commentObj,
-      status: "open",
-    }).lean();
-
-    if (existing) {
-      return { alreadyReported: true };
+    if (targetType === "post") {
+      if (!postObj || !(await PostModel.exists({ _id: postObj }))) {
+        throw new Error("Referenced post does not exist.");
+      }
     }
 
-    await ReportModel.create({
-      targetType,
-      post: postObj,
-      comment: commentObj,
-      reporterUser: reporterObj,
-      reporterKey,
-      contactEmail,
-      targetUrl,
-      reason,
-      details,
-      status: "open",
-    });
+    if (targetType === "comment") {
+      if (!commentObj || !(await CommentModel.exists({ _id: commentObj }))) {
+        throw new Error("Referenced comment does not exist.");
+      }
+    }
 
-    return { alreadyReported: false };
+    try {
+      await ReportModel.create({
+        targetType,
+        post: postObj,
+        comment: commentObj,
+        reporterUser: reporterObj,
+        reporterKey,
+        contactEmail,
+        targetUrl,
+        reason,
+        details,
+        status: "open",
+      });
+      return { alreadyReported: false };
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        return { alreadyReported: true };
+      }
+      throw err;
+    }
   },
 
   async getAdminReports(
@@ -1054,52 +1219,65 @@ export const dbService = {
     adminNotes?: string;
     deleteTarget?: boolean;
   }): Promise<boolean> {
+    if (!VALID_REPORT_RESOLUTION_STATUSES.has(nextStatus)) {
+      throw new Error("Invalid report resolution status");
+    }
+
     const reportObj = toObjectId(reportId);
     const adminObj = toObjectId(adminId);
     if (!reportObj || !adminObj) return false;
 
-    await connectMongoose();
-    const report = await ReportModel.findById(reportObj).lean();
-    if (!report) return false;
+    return withTransaction(async (session) => {
+      const report = await ReportModel.findById(reportObj)
+        .session(session)
+        .lean();
+      if (!report) return false;
 
-    if (deleteTarget) {
-      if (report.targetType === "comment" && report.comment) {
-        const deletedComment = await CommentModel.findByIdAndDelete(
-          report.comment,
-        ).lean();
-        if (deletedComment) {
-          await PostModel.updateOne(
-            { _id: deletedComment.post, "stats.comments": { $gt: 0 } },
-            { $inc: { "stats.comments": -1 } },
-          );
+      if (deleteTarget) {
+        if (report.targetType === "comment" && report.comment) {
+          const deletedComment = await CommentModel.findByIdAndDelete(
+            report.comment,
+            { session },
+          ).lean();
+          if (deletedComment) {
+            await PostModel.updateOne(
+              { _id: deletedComment.post, "stats.comments": { $gt: 0 } },
+              { $inc: { "stats.comments": -1 } },
+              { session },
+            );
+          }
+        } else if (report.post) {
+          await deletePostCascadeInSession(report.post, session, reportObj);
         }
-      } else if (report.post) {
-        await this.deletePost(report.post.toString());
       }
-    }
 
-    await ReportModel.updateOne(
-      { _id: reportObj },
-      {
-        $set: {
-          status: nextStatus,
-          resolvedBy: adminObj,
-          adminNotes: adminNotes?.trim() || undefined,
-          updatedAt: new Date(),
+      await ReportModel.updateOne(
+        { _id: reportObj },
+        {
+          $set: {
+            status: nextStatus,
+            resolvedBy: adminObj,
+            adminNotes: adminNotes?.trim() || undefined,
+            updatedAt: new Date(),
+          },
         },
-      },
-    );
+        { session },
+      );
 
-    await recordAdminAuditLog({
-      actorId: adminId,
-      actorEmail: adminEmail,
-      action: deleteTarget ? "report.resolve_and_delete" : `report.${nextStatus}`,
-      targetType: report.targetType,
-      targetId: report._id.toString(),
-      summary: `${nextStatus} ${report.targetType} report (${report.reason})`,
+      await recordAdminAuditLog({
+        actorId: adminId,
+        actorEmail: adminEmail,
+        action: deleteTarget
+          ? "report.resolve_and_delete"
+          : `report.${nextStatus}`,
+        targetType: report.targetType,
+        targetId: report._id.toString(),
+        summary: `${nextStatus} ${report.targetType} report (${report.reason})`,
+        session,
+      });
+
+      return true;
     });
-
-    return true;
   },
 
   // ─── ADMIN USER MANAGEMENT ────────────────────────
@@ -1179,33 +1357,51 @@ export const dbService = {
     const userObj = toObjectId(targetUserId);
     if (!userObj) return false;
 
-    await connectMongoose();
     const update: Record<string, unknown> = {};
     if (typeof banned === "boolean") {
       update.banned = banned;
-      update.banReason = banned ? (banReason?.trim() || "Violation of terms") : null;
+      update.banReason = banned
+        ? banReason?.trim() || "Violation of terms"
+        : null;
     }
     if (roleU === 0 || roleU === 1) {
       update.u = roleU;
     }
 
-    const res = await UserModel.updateOne({ _id: userObj }, { $set: update });
-    if (res.matchedCount === 0) return false;
+    return withTransaction(async (session) => {
+      const res = await UserModel.updateOne(
+        { _id: userObj },
+        { $set: update },
+        { session },
+      );
+      if (res.matchedCount === 0) return false;
 
-    await recordAdminAuditLog({
-      actorId,
-      actorEmail,
-      action:
-        typeof banned === "boolean"
-          ? banned
-            ? "user.ban"
-            : "user.unban"
-          : "user.role_update",
-      targetType: "user",
-      targetId: targetUserId,
-      summary: `Updated user ${targetUserId}: ${JSON.stringify(update)}`,
+      if (banned === true && mongoose.connection.db) {
+        // Immediately revoke all active Better Auth sessions on the same MongoClient session
+        await mongoose.connection.db
+          .collection("session")
+          .deleteMany(
+            { userId: { $in: [userObj, targetUserId] as never[] } },
+            { session: session as never },
+          );
+      }
+
+      await recordAdminAuditLog({
+        actorId,
+        actorEmail,
+        action:
+          typeof banned === "boolean"
+            ? banned
+              ? "user.ban"
+              : "user.unban"
+            : "user.role_update",
+        targetType: "user",
+        targetId: targetUserId,
+        summary: `Updated user ${targetUserId}: ${JSON.stringify(update)}`,
+        session,
+      });
+      return true;
     });
-    return true;
   },
 
   async getRecentAuditLogs(limit = 15): Promise<AdminAuditItem[]> {
@@ -1271,10 +1467,24 @@ export const dbService = {
     return video;
   },
 
-  async deleteUploadedVideo(id: string): Promise<boolean> {
-    await connectMongoose();
-    const res = await UploadedVideoModel.deleteOne({ id });
-    return res.deletedCount > 0;
+  async deleteUploadedVideo(id: string, audit?: AuditContext): Promise<boolean> {
+    return withTransaction(async (session) => {
+      const res = await UploadedVideoModel.deleteOne({ id }, { session });
+      if (res.deletedCount === 0) return false;
+
+      if (audit) {
+        await recordAdminAuditLog({
+          actorId: audit.actorId,
+          actorEmail: audit.actorEmail,
+          action: "video.delete",
+          targetType: "video",
+          targetId: id,
+          summary: `Deleted uploaded video ${id}`,
+          session,
+        });
+      }
+      return true;
+    });
   },
 
   // ─── UPLOADED IMAGES (MEDIA LIBRARY) ──────────────
@@ -1313,9 +1523,23 @@ export const dbService = {
     return image;
   },
 
-  async deleteUploadedImage(id: string): Promise<boolean> {
-    await connectMongoose();
-    const res = await UploadedImageModel.deleteOne({ id });
-    return res.deletedCount > 0;
+  async deleteUploadedImage(id: string, audit?: AuditContext): Promise<boolean> {
+    return withTransaction(async (session) => {
+      const res = await UploadedImageModel.deleteOne({ id }, { session });
+      if (res.deletedCount === 0) return false;
+
+      if (audit) {
+        await recordAdminAuditLog({
+          actorId: audit.actorId,
+          actorEmail: audit.actorEmail,
+          action: "image.delete",
+          targetType: "image",
+          targetId: id,
+          summary: `Deleted uploaded image ${id}`,
+          session,
+        });
+      }
+      return true;
+    });
   },
 };

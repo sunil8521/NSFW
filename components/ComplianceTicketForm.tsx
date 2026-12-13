@@ -100,7 +100,7 @@ export default function ComplianceTicketForm({
             required
             value={targetUrl}
             onChange={(e) => setTargetUrl(e.target.value)}
-            placeholder="https://desihotpic.com/post/..."
+            placeholder="https://example.com/post/..."
             className="w-full px-3 py-2 rounded-lg bg-[#111] border border-[#2b2b2b] text-xs text-white focus:outline-none focus:border-accent"
           />
         </div>

@@ -22,6 +22,7 @@ export interface VideoUploadJobDocument {
   errorCode?: VideoErrorCode;
   errorMessage?: string;
   retryable: boolean;
+  lockExpiresAt?: Date | null;
   publishedVideo?: Types.ObjectId | null;
   createdBy?: Types.ObjectId | null;
   createdAt: Date;
@@ -63,6 +64,7 @@ const VideoUploadJobSchema = new Schema<VideoUploadJobDocument>(
     errorCode: { type: String },
     errorMessage: { type: String },
     retryable: { type: Boolean, default: false },
+    lockExpiresAt: { type: Date, default: null },
     publishedVideo: { type: Schema.Types.ObjectId, ref: "UploadedVideo" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     createdAt: { type: Date, default: Date.now },
@@ -74,6 +76,7 @@ const VideoUploadJobSchema = new Schema<VideoUploadJobDocument>(
   },
 );
 
+VideoUploadJobSchema.index({ status: 1, lockExpiresAt: 1 });
 VideoUploadJobSchema.index({ status: 1, createdAt: -1 });
 VideoUploadJobSchema.index({ sha256: 1 });
 VideoUploadJobSchema.index({ createdAt: 1 }, { expireAfterSeconds: 2592000 });

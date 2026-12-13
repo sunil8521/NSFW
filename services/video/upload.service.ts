@@ -14,6 +14,10 @@ import {
   VideoUploadJobModel,
   type VideoUploadJobDocument,
 } from "@/models";
+import {
+  buildVideoJobRetryClaimFilter,
+  VIDEO_JOB_LEASE_MS,
+} from "@/lib/validation";
 import type { VideoFailureError, VideoProgressEvent } from "@/types/video.types";
 import {
   sanitizeVideoError,
@@ -119,6 +123,7 @@ async function persistPublishedVideo(
         errorCode: undefined,
         errorMessage: undefined,
         retryable: false,
+        lockExpiresAt: null,
         updatedAt: new Date(),
       },
     },
@@ -190,6 +195,8 @@ export async function uploadVideoWithTracking({
         ? new Types.ObjectId(userId)
         : null;
 
+    const leaseUntil = new Date(Date.now() + VIDEO_JOB_LEASE_MS);
+
     if (!job) {
       const created = await VideoUploadJobModel.create({
         title: videoTitle,
@@ -199,6 +206,7 @@ export async function uploadVideoWithTracking({
         status: "uploading",
         attempts: 1,
         retryable: false,
+        lockExpiresAt: leaseUntil,
         createdBy,
       });
       job = created;
@@ -217,17 +225,14 @@ export async function uploadVideoWithTracking({
       }
 
       const lockedJob = await VideoUploadJobModel.findOneAndUpdate(
-        {
-          _id: job._id,
-          sha256,
-          status: { $in: ["failed", "pending"] },
-        },
+        buildVideoJobRetryClaimFilter(job._id, sha256, new Date(), VIDEO_JOB_LEASE_MS),
         {
           $set: {
             status: "retrying",
             errorCode: undefined,
             errorMessage: undefined,
             retryable: false,
+            lockExpiresAt: leaseUntil,
             updatedAt: new Date(),
           },
           $inc: { attempts: 1 },
@@ -237,7 +242,7 @@ export async function uploadVideoWithTracking({
 
       if (!lockedJob) {
         throw new VideoUploadError(
-          "This upload job is already running or finalized.",
+          "This upload job is actively running on another request or finalized.",
           VIDEO_ERRORS.TRANSFER_FAILED,
           false,
         );
@@ -284,7 +289,13 @@ export async function uploadVideoWithTracking({
           // Persist partial progress immediately so retries never duplicate Streamtape
           await VideoUploadJobModel.updateOne(
             { _id: job!._id },
-            { $set: { streamtape: stRef, updatedAt: new Date() } },
+            {
+              $set: {
+                streamtape: stRef,
+                lockExpiresAt: new Date(Date.now() + VIDEO_JOB_LEASE_MS),
+                updatedAt: new Date(),
+              },
+            },
           );
           job!.streamtape = stRef;
           return stRef;
@@ -306,7 +317,13 @@ export async function uploadVideoWithTracking({
           // Persist partial progress immediately so retries never duplicate Vidara
           await VideoUploadJobModel.updateOne(
             { _id: job!._id },
-            { $set: { vidara: vdRef, updatedAt: new Date() } },
+            {
+              $set: {
+                vidara: vdRef,
+                lockExpiresAt: new Date(Date.now() + VIDEO_JOB_LEASE_MS),
+                updatedAt: new Date(),
+              },
+            },
           );
           job!.vidara = vdRef;
           return vdRef;
@@ -329,7 +346,13 @@ export async function uploadVideoWithTracking({
 
     await VideoUploadJobModel.updateOne(
       { _id: job._id },
-      { $set: { status: "verifying", updatedAt: new Date() } },
+      {
+        $set: {
+          status: "verifying",
+          lockExpiresAt: new Date(Date.now() + VIDEO_JOB_LEASE_MS),
+          updatedAt: new Date(),
+        },
+      },
     );
 
     const [stCheck, vdCheck] = await Promise.allSettled([
@@ -337,16 +360,28 @@ export async function uploadVideoWithTracking({
       getVidaraVideoInfo(job.vidara!.filecode),
     ]);
 
-    if (stCheck.status === "rejected" && vdCheck.status === "rejected") {
+    if (stCheck.status === "rejected") {
       throw new VideoUploadError(
-        "Unable to verify uploaded video on either Streamtape or Vidara.",
+        `Streamtape verification failed: ${sanitizeVideoError(stCheck.reason)}`,
         VIDEO_ERRORS.VERIFICATION_FAILED,
         true,
+        undefined,
+        "streamtape",
       );
     }
 
-    const stInfo = stCheck.status === "fulfilled" ? stCheck.value : null;
-    const vdInfo = vdCheck.status === "fulfilled" ? vdCheck.value : null;
+    if (vdCheck.status === "rejected") {
+      throw new VideoUploadError(
+        `Vidara verification failed: ${sanitizeVideoError(vdCheck.reason)}`,
+        VIDEO_ERRORS.VERIFICATION_FAILED,
+        true,
+        undefined,
+        "vidara",
+      );
+    }
+
+    const stInfo = stCheck.value;
+    const vdInfo = vdCheck.value;
 
     if (stInfo && typeof stInfo.status === "number" && stInfo.status >= 400) {
       throw new VideoUploadError(
@@ -358,7 +393,11 @@ export async function uploadVideoWithTracking({
       );
     }
 
-    if (vdInfo?.status === "blocked" || vdInfo?.status === "error") {
+    if (
+      vdInfo?.status === "blocked" ||
+      vdInfo?.status === "error" ||
+      vdInfo?.status === "deleted"
+    ) {
       throw new VideoUploadError(
         `Vidara rejected video (status: ${vdInfo.status})`,
         VIDEO_ERRORS.VERIFICATION_FAILED,
@@ -390,6 +429,7 @@ export async function uploadVideoWithTracking({
             errorCode: failure.code,
             errorMessage: failure.message,
             retryable: failure.retryable,
+            lockExpiresAt: null,
             updatedAt: new Date(),
           },
         },

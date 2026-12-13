@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbService, type PostMetricKind } from "@/lib/db";
 import {
   VISITOR_COOKIE_NAME,
+  getSigningSecret,
   signToken,
   verifySignedToken,
 } from "@/lib/age-gate";
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
       req.headers.get("x-real-ip") ||
       forwarded?.split(",")[0]?.trim() ||
       "unknown";
-    const salt = process.env.BETTER_AUTH_SECRET || "zpo-view-salt";
+    const salt = getSigningSecret();
 
     // Use the server-signed HttpOnly visitor ID when present; otherwise fall
     // back to a hashed IP+UA fingerprint so cookie-stripping bots stay bucketed.

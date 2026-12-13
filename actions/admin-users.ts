@@ -2,6 +2,7 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import { dbService } from "@/lib/db";
 
 export async function getAdminUsersAction(params: {
@@ -25,7 +26,7 @@ export async function updateUserModerationAction(input: {
     const ok = await dbService.updateUserModeration({
       targetUserId: input.targetUserId,
       actorId: session.user.id,
-      actorEmail: session.user.email,
+      actorEmail: getSafeDisplayName(session.user),
       banned: input.banned,
       banReason: input.banReason,
       roleU: input.roleU,

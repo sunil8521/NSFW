@@ -76,9 +76,6 @@ export const metadata: Metadata = {
       "max-snippet": -1,
     },
   },
-  icons: {
-    icon: "/logo.png",
-  },
   other: {
     rating: "adult",
     RATING: "RTA-5042-1996-1400-1577-RTA",

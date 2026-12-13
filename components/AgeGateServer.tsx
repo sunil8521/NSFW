@@ -1,21 +1,28 @@
 import { cookies, headers } from "next/headers";
-import { AGE_COOKIE_NAME, isValidAgeGateToken } from "@/lib/age-gate";
+import { connection } from "next/server";
+import {
+  AGE_COOKIE_NAME,
+  isCrawlerUserAgent,
+  isValidAgeGateToken,
+} from "@/lib/age-gate";
 import AgeGateOverlay from "./AgeGateOverlay";
 
-const CRAWLER_UA =
-  /googlebot|bingbot|yandex|baidu|duckduckbot|slurp|applebot|facebookexternalhit|twitterbot/i;
-
 export default async function AgeGateServer() {
+  await connection();
   const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
 
   const ua = headerStore.get("user-agent") || "";
-  if (CRAWLER_UA.test(ua)) {
+  if (isCrawlerUserAgent(ua)) {
     return null;
   }
 
   const token = cookieStore.get(AGE_COOKIE_NAME)?.value;
-  if (isValidAgeGateToken(token)) {
-    return null;
+  try {
+    if (isValidAgeGateToken(token)) {
+      return null;
+    }
+  } catch {
+    // Fail closed if signing secret is invalid/missing
   }
 
   return <AgeGateOverlay />;

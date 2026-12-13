@@ -3,6 +3,7 @@ import dynamic from "next/dynamic";
 import { notFound } from "next/navigation";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import { getQueryClient } from "@/lib/query-client";
 import { adminImagesQuery, adminVideosQuery } from "@/lib/queries/admin";
 import { dbService } from "@/lib/db";
@@ -48,7 +49,7 @@ async function EditPostContent({
     <HydrationBoundary state={dehydrate(queryClient)}>
       <PostForm
         initialData={post}
-        adminName={session.user.name || session.user.email}
+        adminName={getSafeDisplayName(session.user)}
         isEdit={true}
       />
     </HydrationBoundary>

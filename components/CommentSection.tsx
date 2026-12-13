@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -193,19 +192,9 @@ export default function CommentSection({
         <form onSubmit={handlePostComment} className="space-y-3">
           <div className="flex items-start gap-3">
             <div className="w-8 h-8 rounded-full overflow-hidden bg-[#222] shrink-0 border border-[#333]">
-              {session.user.image ? (
-                <Image
-                  src={session.user.image}
-                  alt={session.user.name || "User"}
-                  width={32}
-                  height={32}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-xs font-bold text-accent">
-                  {(session.user.name || "U")[0].toUpperCase()}
-                </div>
-              )}
+              <div className="w-full h-full flex items-center justify-center text-xs font-bold text-accent">
+                {(session.user.name || "A")[0].toUpperCase()}
+              </div>
             </div>
 
             <div className="flex-1">
@@ -278,19 +267,9 @@ export default function CommentSection({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="w-6 h-6 rounded-full overflow-hidden bg-[#222] shrink-0 border border-[#333]">
-                      {comment.userImage ? (
-                        <Image
-                          src={comment.userImage}
-                          alt={comment.userName}
-                          width={24}
-                          height={24}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-accent">
-                          {(comment.userName || "U")[0].toUpperCase()}
-                        </div>
-                      )}
+                      <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-accent">
+                        {(comment.userName || "A")[0].toUpperCase()}
+                      </div>
                     </div>
                     <span className="text-xs font-semibold text-white">
                       {comment.userName}

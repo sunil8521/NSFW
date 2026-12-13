@@ -1,11 +1,16 @@
 import type { Post } from "@/types/post";
 import { getSafeImageUrl } from "./utils";
 
-export const SITE_NAME = "Desi Hot Pic";
+export const SITE_NAME =
+  process.env.NEXT_PUBLIC_SITE_NAME?.trim() || "Desi Hot Pic";
+
+export const CONTACT_EMAIL =
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim() || "contact@desihotpic.com";
 
 export function getSiteUrl(): string {
   const raw =
     process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
     process.env.BETTER_AUTH_URL ||
     "http://localhost:3000";
   return raw.replace(/\/+$/, "");

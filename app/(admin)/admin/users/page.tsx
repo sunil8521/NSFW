@@ -12,22 +12,40 @@ export const metadata: Metadata = {
   description: "Manage registered user accounts, roles, and moderation bans",
 };
 
-export default function AdminUsersPage() {
+const PAGE_SIZE = 10;
+
+export default function AdminUsersPage(props: PageProps<"/admin/users">) {
   return (
     <Suspense fallback={<AdminPostsTableSkeleton />}>
-      <AdminUsersServer />
+      <AdminUsersServer searchParams={props.searchParams} />
     </Suspense>
   );
 }
 
-async function AdminUsersServer() {
+async function AdminUsersServer({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const session = await requireAdmin();
+  const resolved = await searchParams;
+  const rawQuery = typeof resolved?.q === "string" ? resolved.q.trim() : "";
+  const rawPage =
+    typeof resolved?.page === "string" ? parseInt(resolved.page, 10) : 1;
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+
   const queryClient = getQueryClient();
-  await queryClient.prefetchQuery(adminUsersQuery({ page: 1, pageSize: 20 }));
+  await queryClient.prefetchQuery(
+    adminUsersQuery({ page, pageSize: PAGE_SIZE, query: rawQuery }),
+  );
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
-      <AdminUsersClient currentAdminId={session.user.id} />
+      <AdminUsersClient
+        currentAdminId={session.user.id}
+        initialQuery={rawQuery}
+        initialPage={page}
+      />
     </HydrationBoundary>
   );
 }

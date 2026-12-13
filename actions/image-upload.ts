@@ -2,8 +2,8 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/dal";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import { dbService } from "@/lib/db";
-import { recordAdminAuditLog } from "@/lib/db-helpers";
 import {
   ImageUploadError,
   sanitizeErrorMessage,
@@ -194,17 +194,10 @@ export async function deleteUploadedImageAction(
       remoteNote = remoteRes.note;
     }
 
-    const deleted = await dbService.deleteUploadedImage(id);
-    if (deleted) {
-      await recordAdminAuditLog({
-        actorId: session.user.id,
-        actorEmail: session.user.email,
-        action: "image.delete",
-        targetType: "image",
-        targetId: id,
-        summary: `Deleted uploaded image "${image?.title || id}"`,
-      });
-    }
+    const deleted = await dbService.deleteUploadedImage(id, {
+      actorId: session.user.id,
+      actorEmail: getSafeDisplayName(session.user),
+    });
     updateTag("admin-images");
     updateTag("admin-audit");
     revalidatePath("/admin/posts/new");

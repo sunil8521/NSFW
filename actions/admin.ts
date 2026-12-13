@@ -3,7 +3,7 @@
 import { revalidatePath, updateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/dal";
 import { dbService } from "@/lib/db";
-import { recordAdminAuditLog } from "@/lib/db-helpers";
+import { getSafeDisplayName } from "@/lib/alias-generator";
 import {
   isSafeHttpsUrl,
   validatePostPayload,
@@ -83,25 +83,29 @@ export async function createPostAction(input: AdminPostInput) {
   const session = await requireAdmin();
   const normalized = await validateAndNormalizePostInput(input);
 
-  // Auto defaults strictly from authenticated admin session & server timestamp
-  const uploader =
-    session.user.name ||
-    session.user.email.split("@")[0];
+  // Auto defaults strictly from authenticated admin alias & server timestamp
+  const uploader = getSafeDisplayName(session.user);
   const uploadDate = new Date().toISOString();
 
-  const created = await dbService.createPost({
-    ...normalized,
-    uploader,
-    uploaderUser: session.user.id,
-    uploadDate,
-    stats: {
-      views: 0,
-      likes: 0,
-      comments: 0,
-      photoCount: normalized.images.length,
-      videoCount: normalized.videoLinks.length,
+  const created = await dbService.createPost(
+    {
+      ...normalized,
+      uploader,
+      uploaderUser: session.user.id,
+      uploadDate,
+      stats: {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        photoCount: normalized.images.length,
+        videoCount: normalized.videoLinks.length,
+      },
     },
-  });
+    {
+      actorId: session.user.id,
+      actorEmail: uploader,
+    },
+  );
 
   // Next.js 16 cache invalidation (read-your-own-writes)
   updateTag("posts");
@@ -110,15 +114,6 @@ export async function createPostAction(input: AdminPostInput) {
   updateTag("admin-audit");
   updateTag(`post:${created.id}`);
   updateTag(`category:${normalized.category}`);
-
-  await recordAdminAuditLog({
-    actorId: session.user.id,
-    actorEmail: session.user.email,
-    action: "post.create",
-    targetType: "post",
-    targetId: created.id,
-    summary: `Created post "${normalized.title}" (${normalized.category})`,
-  });
 
   revalidatePath("/");
   revalidatePath("/admin");
@@ -132,7 +127,10 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
   const session = await requireAdmin();
   const normalized = await validateAndNormalizePostInput(input);
 
-  const updated = await dbService.updatePost(id, normalized);
+  const updated = await dbService.updatePost(id, normalized, {
+    actorId: session.user.id,
+    actorEmail: getSafeDisplayName(session.user),
+  });
 
   if (!updated) {
     throw new Error("Post not found");
@@ -146,15 +144,6 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
   updateTag(`post:${id}`);
   updateTag(`category:${normalized.category}`);
 
-  await recordAdminAuditLog({
-    actorId: session.user.id,
-    actorEmail: session.user.email,
-    action: "post.update",
-    targetType: "post",
-    targetId: id,
-    summary: `Updated post "${normalized.title}"`,
-  });
-
   revalidatePath("/");
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
@@ -167,7 +156,10 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
 export async function deletePostAction(id: string) {
   const session = await requireAdmin();
 
-  const success = await dbService.deletePost(id);
+  const success = await dbService.deletePost(id, {
+    actorId: session.user.id,
+    actorEmail: getSafeDisplayName(session.user),
+  });
   if (!success) {
     throw new Error("Post could not be deleted or does not exist");
   }
@@ -178,15 +170,6 @@ export async function deletePostAction(id: string) {
   updateTag("admin-stats");
   updateTag("admin-audit");
   updateTag(`post:${id}`);
-
-  await recordAdminAuditLog({
-    actorId: session.user.id,
-    actorEmail: session.user.email,
-    action: "post.delete",
-    targetType: "post",
-    targetId: id,
-    summary: `Deleted post ${id}`,
-  });
 
   revalidatePath("/");
   revalidatePath("/admin");

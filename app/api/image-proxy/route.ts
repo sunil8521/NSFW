@@ -1,7 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseProxyImageUrl } from "@/lib/validation";
+import {
+  normalizeProxyImageContentType,
+  parseProxyImageUrl,
+  resolveSafeProxyRedirectUrl,
+} from "@/lib/validation";
 
 const MAX_PROXY_BYTES = 15 * 1024 * 1024; // 15 MB cap
+const MAX_PROXY_REDIRECTS = 3;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+async function fetchWithSafeRedirects(initialUrl: URL): Promise<Response> {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_PROXY_REDIRECTS; hop++) {
+    const res = await fetch(currentUrl.toString(), {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+      cache: "force-cache",
+    });
+
+    if (REDIRECT_STATUSES.has(res.status)) {
+      await res.body?.cancel().catch(() => {});
+      const nextUrl = resolveSafeProxyRedirectUrl(
+        res.headers.get("location"),
+        currentUrl.toString(),
+      );
+      if (!nextUrl) {
+        return new NextResponse("Forbidden redirect target", { status: 403 });
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return res;
+  }
+
+  return new NextResponse("Too many redirects", { status: 400 });
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -17,15 +57,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const upstream = await fetch(parsed.toString(), {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-      },
-      signal: AbortSignal.timeout(8000),
-      cache: "force-cache",
-    });
+    const upstream = await fetchWithSafeRedirects(parsed);
+    if (upstream instanceof NextResponse) {
+      return upstream;
+    }
 
     if (!upstream.ok) {
       return new NextResponse("Failed to fetch upstream image", {
@@ -33,9 +68,13 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const contentType = upstream.headers.get("content-type") || "image/jpeg";
-    if (!contentType.startsWith("image/")) {
-      return new NextResponse("Invalid upstream content type", { status: 415 });
+    const mime = normalizeProxyImageContentType(
+      upstream.headers.get("content-type"),
+    );
+    if (!mime) {
+      return new NextResponse("Unsupported upstream image type", {
+        status: 415,
+      });
     }
 
     const declaredLength = Number(upstream.headers.get("content-length") || 0);
@@ -68,7 +107,8 @@ export async function GET(req: NextRequest) {
 
     return new NextResponse(body, {
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": mime,
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable",
         "CDN-Cache-Control": "public, max-age=31536000, immutable",
         Vary: "Accept",

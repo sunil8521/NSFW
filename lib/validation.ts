@@ -16,6 +16,86 @@ export const CATEGORIES: Category[] = [
 
 export const ALLOWED_CATEGORY_SLUGS = new Set(CATEGORIES.map((c) => c.slug));
 export const ALLOWED_VIDEO_PROVIDERS = new Set(["streamtape", "vidara"]);
+export const VALID_REPORT_RESOLUTION_STATUSES = new Set([
+  "resolved",
+  "dismissed",
+] as const);
+
+export const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+export const VIDEO_JOB_LEASE_MS = 10 * 60 * 1000; // 10 min active lease
+
+export function shouldCountMetricWithinWindow(
+  lastCountedAt: Date | string | null | undefined,
+  nowMs = Date.now(),
+  windowMs = SIX_HOURS_MS,
+): boolean {
+  if (!lastCountedAt) return true;
+  const lastMs =
+    lastCountedAt instanceof Date
+      ? lastCountedAt.getTime()
+      : new Date(lastCountedAt).getTime();
+  if (!Number.isFinite(lastMs)) return true;
+  return nowMs - lastMs >= windowMs;
+}
+
+export function buildVideoJobRetryClaimFilter(
+  jobId: unknown,
+  sha256: string,
+  now = new Date(),
+  leaseMs = VIDEO_JOB_LEASE_MS,
+): Record<string, unknown> {
+  const staleCutoff = new Date(now.getTime() - leaseMs);
+  return {
+    _id: jobId,
+    sha256,
+    $or: [
+      { status: { $in: ["failed", "pending"] } },
+      {
+        status: { $in: ["uploading", "retrying", "verifying"] },
+        $or: [
+          { lockExpiresAt: { $lte: now } },
+          { lockExpiresAt: null, updatedAt: { $lte: staleCutoff } },
+          { lockExpiresAt: { $exists: false }, updatedAt: { $lte: staleCutoff } },
+        ],
+      },
+    ],
+  };
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function validateComplianceReportFields(input: {
+  targetType: string;
+  contactEmail?: string;
+  targetUrl?: string;
+  details?: string;
+}): { contactEmail?: string; targetUrl?: string; details?: string } {
+  const contactEmail = input.contactEmail?.trim().slice(0, 180) || undefined;
+  const targetUrl = input.targetUrl?.trim().slice(0, 500) || undefined;
+  const details = input.details?.trim().slice(0, 1500) || undefined;
+
+  if (input.targetType === "dmca" || input.targetType === "takedown") {
+    if (!contactEmail || !EMAIL_PATTERN.test(contactEmail)) {
+      throw new Error("A valid contact email address is required.");
+    }
+    if (!targetUrl) {
+      throw new Error("A valid target URL is required.");
+    }
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error("Invalid protocol");
+      }
+    } catch {
+      throw new Error("Target URL must be a valid http:// or https:// URL.");
+    }
+    if (!details || details.length < 10) {
+      throw new Error("Please include at least 10 characters explaining the request.");
+    }
+  }
+
+  return { contactEmail, targetUrl, details };
+}
 
 export function isAllowedImageHost(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase();
@@ -43,6 +123,36 @@ export function parseProxyImageUrl(raw: string | null | undefined): URL | null {
     if (parsed.protocol !== "https:") return null;
     if (!isAllowedImageHost(parsed.hostname)) return null;
     return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export const ALLOWED_PROXY_IMAGE_MIME = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+
+export function normalizeProxyImageContentType(
+  rawHeader: string | null | undefined,
+): string | null {
+  if (!rawHeader) return null;
+  const mime = rawHeader.split(";")[0]?.trim().toLowerCase() || "";
+  return ALLOWED_PROXY_IMAGE_MIME.has(mime) ? mime : null;
+}
+
+export function resolveSafeProxyRedirectUrl(
+  locationHeader: string | null | undefined,
+  currentUrl: string,
+): URL | null {
+  if (!locationHeader) return null;
+  try {
+    const resolved = new URL(locationHeader.trim(), currentUrl);
+    return parseProxyImageUrl(resolved.toString());
   } catch {
     return null;
   }
