@@ -1,14 +1,6 @@
-export const CATEGORIES = [
-  { slug: "desi", name: "Desi" },
-  { slug: "babe", name: "Babe" },
-  { slug: "couple", name: "Couple" },
-  { slug: "solo", name: "Solo" },
-  { slug: "webcam", name: "Webcam" },
-  { slug: "amateur", name: "Amateur" },
-  { slug: "milf", name: "MILF" },
-  { slug: "asian", name: "Asian" },
-  { slug: "big-boobs", name: "Big Boobs" },
-] as const;
+import { CATEGORIES as ALL_CATEGORIES } from "@/lib/validation";
+
+export const CATEGORIES = ALL_CATEGORIES.filter((c) => c.slug !== "trending");
 
 export const VIDEO_PROVIDERS = [
   "streamtape",

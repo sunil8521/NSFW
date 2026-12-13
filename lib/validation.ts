@@ -3,15 +3,11 @@ import type { Category, VideoLink } from "@/types/post";
 export const CATEGORIES: Category[] = [
   { slug: "trending", name: "Trending", description: "Hottest content right now", emoji: "🔥", postCount: 0 },
   { slug: "desi", name: "Desi", description: "Indian & South Asian content", emoji: "🇮🇳", postCount: 0 },
-  { slug: "babe", name: "Babe", description: "Beautiful babes collection", emoji: "💋", postCount: 0 },
-  { slug: "couple", name: "Couple", description: "Couples content", emoji: "💑", postCount: 0 },
+  { slug: "onlyfans", name: "OnlyFans", description: "OnlyFans creator content & sets", emoji: "💎", postCount: 0 },
   { slug: "solo", name: "Solo", description: "Solo performances", emoji: "🌟", postCount: 0 },
   { slug: "webcam", name: "Webcam", description: "Webcam shows & streams", emoji: "📷", postCount: 0 },
   { slug: "big-boobs", name: "Big Boobs", description: "Big boobs collection", emoji: "🍈", postCount: 0 },
-  { slug: "amateur", name: "Amateur", description: "Amateur homemade content", emoji: "🏠", postCount: 0 },
   { slug: "milf", name: "MILF", description: "Mature women content", emoji: "👩", postCount: 0 },
-  { slug: "asian", name: "Asian", description: "Asian content collection", emoji: "🌸", postCount: 0 },
-  { slug: "lesbian", name: "Lesbian", description: "Girl on girl content", emoji: "👩‍❤️‍👩", postCount: 0 },
 ];
 
 export const ALLOWED_CATEGORY_SLUGS = new Set(CATEGORIES.map((c) => c.slug));

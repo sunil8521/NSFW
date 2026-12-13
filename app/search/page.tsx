@@ -7,10 +7,11 @@ import SearchQueryBar from "@/components/SearchQueryBar";
 import Pagination from "@/components/Pagination";
 import { GridSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
+import { SITE_NAME } from "@/lib/seo";
 
 export const metadata: Metadata = {
   title: "Search",
-  description: "Search for albums, models, and streaming videos on Desi Hot Pic",
+  description: `Search for albums, models, and streaming videos on ${SITE_NAME}`,
   robots: { index: false, follow: true },
 };
 
@@ -20,7 +21,7 @@ export default function SearchPage(props: PageProps<"/search">) {
       {/* Static Prerendered Search Shell */}
       <div className="p-6 sm:p-8 rounded-3xl bg-[#121212] border border-[#222] space-y-4 max-w-2xl mx-auto text-center">
         <h1 className="text-xl sm:text-2xl font-black text-white font-display">
-          Search Desi Hot Pic
+          Search {SITE_NAME}
         </h1>
         <Suspense fallback={<SearchBar size="lg" />}>
           <SearchQueryBar />

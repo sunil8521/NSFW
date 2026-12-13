@@ -29,12 +29,12 @@ export const metadata: Metadata = {
     template: `%s | ${SITE_NAME}`,
   },
   description:
-    "Discover trending desi albums, high-definition adult photo galleries, and HD streaming videos on Desi Hot Pic. Strictly 18+ adults only.",
+    `Discover trending adult photo galleries, OnlyFans sets, and HD streaming videos on ${SITE_NAME}. Strictly 18+ adults only.`,
   keywords: [
-    "Desi Hot Pic",
-    "desi photos",
-    "desi albums",
-    "babe galleries",
+    SITE_NAME,
+    "just fap",
+    "onlyfans galleries",
+    "desi galleries",
     "adult streaming videos",
     "trending clips",
   ],
@@ -47,13 +47,13 @@ export const metadata: Metadata = {
     locale: "en_US",
     title: `${SITE_NAME} | Trending Adult Photos & Streaming Videos`,
     description:
-      "Discover trending desi albums, high-definition adult photo galleries, and HD streaming videos on Desi Hot Pic.",
+      `Discover trending adult photo albums, OnlyFans galleries, and HD streaming videos on ${SITE_NAME}.`,
     url: "/",
     images: [
       {
-        url: "/logo.png",
-        width: 512,
-        height: 512,
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
         alt: SITE_NAME,
       },
     ],
@@ -62,8 +62,8 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: `${SITE_NAME} | Trending Adult Photos & Streaming Videos`,
     description:
-      "Discover trending desi albums, high-definition adult photo galleries, and HD streaming videos.",
-    images: ["/logo.png"],
+      `Discover trending adult photo albums, OnlyFans galleries, and HD streaming videos on ${SITE_NAME}.`,
+    images: ["/og-image.png"],
   },
   robots: {
     index: true,

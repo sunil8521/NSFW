@@ -5,24 +5,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { X, LogIn, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { CATEGORIES as SITE_CATEGORIES } from "@/lib/validation";
 
 interface MobileNavigationProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-const CATEGORIES = [
-  { label: "Trending", href: "/category/trending" },
-  { label: "Desi", href: "/category/desi" },
-  { label: "Babe", href: "/category/babe" },
-  { label: "Couple", href: "/category/couple" },
-  { label: "Solo", href: "/category/solo" },
-  { label: "Webcam", href: "/category/webcam" },
-  { label: "Amateur", href: "/category/amateur" },
-  { label: "MILF", href: "/category/milf" },
-  { label: "Asian", href: "/category/asian" },
-  { label: "Big Boobs", href: "/category/big-boobs" },
-];
+const CATEGORIES = SITE_CATEGORIES.map((c) => ({
+  label: c.name,
+  href: `/category/${c.slug}`,
+}));
 
 export default function MobileNavigation({
   isOpen,

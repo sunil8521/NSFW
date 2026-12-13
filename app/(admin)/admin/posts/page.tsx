@@ -8,8 +8,8 @@ import { AdminPostsTableSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "All Posts — Desi Hot Pic Admin",
-  description: "Manage and curate posts on Desi Hot Pic",
+  title: "All Posts — JustFap Admin",
+  description: "Manage and curate posts on JustFap",
 };
 
 const PAGE_SIZE = 10;

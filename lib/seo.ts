@@ -2,10 +2,10 @@ import type { Post } from "@/types/post";
 import { getSafeImageUrl } from "./utils";
 
 export const SITE_NAME =
-  process.env.NEXT_PUBLIC_SITE_NAME?.trim() || "Desi Hot Pic";
+  process.env.NEXT_PUBLIC_SITE_NAME?.trim() || "JustFap";
 
 export const CONTACT_EMAIL =
-  process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim() || "contact@desihotpic.com";
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim() || "contact@justfap.com";
 
 export function getSiteUrl(): string {
   const raw =
@@ -23,7 +23,7 @@ export function getAbsoluteUrl(path = "/"): string {
 
 export function getOgImageUrl(rawUrl?: string | null): string {
   if (!rawUrl || !rawUrl.trim()) {
-    return getAbsoluteUrl("/logo.png");
+    return getAbsoluteUrl("/og-image.png");
   }
   const safe = getSafeImageUrl(rawUrl, true);
   if (safe.startsWith("http")) return safe;

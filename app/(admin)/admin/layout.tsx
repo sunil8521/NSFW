@@ -6,7 +6,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Admin Panel",
-  description: "Desi Hot Pic Content & Site Management",
+  description: "JustFap Content & Site Management",
   robots: { index: false, follow: false },
 };
 

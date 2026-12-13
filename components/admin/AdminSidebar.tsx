@@ -67,13 +67,13 @@ export default function AdminSidebar({
         isOpen ? "translate-x-0" : "-translate-x-full"
       }`}
     >
-      {/* Brand Header with Desi Hot Pic Logo */}
+      {/* Brand Header with JustFap Logo */}
       <div className="flex items-center justify-between px-5 py-4 border-b border-[#1c1c1c]">
         <Link href="/admin" className="flex items-center gap-2.5">
           <div className="relative h-11 w-36">
             <Image
               src="/logo.png"
-              alt="Desi Hot Pic"
+              alt="JustFap"
               fill
               priority
               className="object-contain object-left"

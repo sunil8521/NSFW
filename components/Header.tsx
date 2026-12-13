@@ -24,10 +24,8 @@ const NAV_LINKS = [
   { label: "Home", href: "/", icon: Compass },
   { label: "Trending", href: "/category/trending", icon: TrendingUp },
   { label: "Desi", href: "/category/desi" },
-  { label: "Babe", href: "/category/babe" },
-  { label: "Couple", href: "/category/couple" },
+  { label: "OnlyFans", href: "/category/onlyfans" },
   { label: "Webcam", href: "/category/webcam" },
-  { label: "Amateur", href: "/category/amateur" },
 ];
 
 export default function Header() {
@@ -84,12 +82,12 @@ export default function Header() {
             <Link
               href="/"
               className="group flex items-center shrink-0 focus:outline-none"
-              aria-label="DesiHotPic Home"
+              aria-label="JustFap Home"
             >
               <div className="relative h-10 w-32 sm:h-12 sm:w-44 md:h-14 md:w-52 transition-transform duration-200 group-hover:scale-105 drop-shadow-[0_2px_12px_rgba(217,38,75,0.25)]">
                 <Image
                   src="/logo.png"
-                  alt="DesiHotPic"
+                  alt="JustFap"
                   fill
                   priority
                   className="object-contain object-left"
@@ -257,7 +255,7 @@ export default function Header() {
           {/* Mobile search drop down */}
           {searchOpen && (
             <div className="md:hidden pt-3 pb-1 border-t border-[#1f1f1f] mt-2 animate-in fade-in slide-in-from-top-2 duration-150">
-              <SearchBar size="sm" placeholder="Search DesiHotPic..." />
+              <SearchBar size="sm" placeholder="Search JustFap..." />
             </div>
           )}
         </div>

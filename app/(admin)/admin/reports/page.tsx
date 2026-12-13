@@ -8,7 +8,7 @@ import { AdminPostsTableSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Moderation Queue — Desi Hot Pic Admin",
+  title: "Moderation Queue — JustFap Admin",
   description: "Review user reports, DMCA notices, and takedown tickets",
 };
 

@@ -2,7 +2,7 @@ import https from "node:https";
 import { classifyHttpError, ImageUploadError, UPLOAD_ERRORS } from "./errors";
 
 export const IMAGETWIST_API_BASE = "https://imagetwist.com/api/v1";
-const API_USER_AGENT = "DesiHotPic-Uploader/1.0";
+const API_USER_AGENT = "JustFap-Uploader/1.0";
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 const httpsAgent = new https.Agent({

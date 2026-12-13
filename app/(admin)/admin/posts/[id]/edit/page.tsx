@@ -13,7 +13,7 @@ import type { Metadata } from "next";
 const PostForm = dynamic(() => import("@/components/admin/PostForm"));
 
 export const metadata: Metadata = {
-  title: "Edit Post — Desi Hot Pic Admin",
+  title: "Edit Post — JustFap Admin",
   description: "Edit post details and media links",
 };
 

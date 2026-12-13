@@ -5,10 +5,8 @@ import { usePathname } from "next/navigation";
 import {
   Flame,
   TrendingUp,
-  Heart,
-  Users,
+  Gem,
   Video,
-  Camera,
   Crown,
   Globe,
   Sparkles,
@@ -21,10 +19,8 @@ import {
 const CATEGORIES = [
   { name: "Desi", href: "/category/desi", icon: Flame, count: "48+" },
   { name: "Trending", href: "/category/trending", icon: TrendingUp, count: "Hot" },
-  { name: "Babe", href: "/category/babe", icon: Heart, count: "HD" },
-  { name: "Couple", href: "/category/couple", icon: Users, count: "Top" },
+  { name: "OnlyFans", href: "/category/onlyfans", icon: Gem, count: "VIP" },
   { name: "Webcam", href: "/category/webcam", icon: Video, count: "Live" },
-  { name: "Amateur", href: "/category/amateur", icon: Camera, count: "New" },
   { name: "MILF", href: "/category/milf", icon: Crown, count: "Exclusive" },
   { name: "Big Boobs", href: "/category/big-boobs", icon: Sparkles, count: "Popular" },
 ];
@@ -32,11 +28,9 @@ const CATEGORIES = [
 const TRENDING_TAGS = [
   "desi",
   "viral",
-  "babe",
-  "couple",
+  "onlyfans",
   "photoshoot",
   "webcam",
-  "amateur",
   "milf",
   "hd",
   "selfie",

@@ -7,11 +7,9 @@ import { FaHeart } from "react-icons/fa6";
 const CATEGORY_LINKS = [
   { label: "Trending", href: "/category/trending" },
   { label: "Desi", href: "/category/desi" },
-  { label: "Babe", href: "/category/babe" },
-  { label: "Couple", href: "/category/couple" },
+  { label: "OnlyFans", href: "/category/onlyfans" },
   { label: "Solo", href: "/category/solo" },
   { label: "Webcam", href: "/category/webcam" },
-  { label: "Amateur", href: "/category/amateur" },
 ];
 
 const LEGAL_LINKS = [
@@ -35,7 +33,7 @@ export default function Footer() {
               <div className="relative h-16 w-52 sm:h-20 sm:w-64 md:h-24 md:w-80 transition-transform duration-200 group-hover:scale-105 drop-shadow-[0_4px_20px_rgba(229,46,46,0.25)]">
                 <Image
                   src="/logo.png"
-                  alt="Desi Hot Pic"
+                  alt="JustFap"
                   fill
                   className="object-contain object-left"
                 />
@@ -43,7 +41,7 @@ export default function Footer() {
             </Link>
 
             <p className="text-xs text-[#888] leading-relaxed max-w-sm">
-              Your premier destination for trending Desi hot photos, viral videos, and exclusive model galleries. Curated daily for consenting adult audiences.
+              Your premier destination for trending adult photo galleries, OnlyFans sets, and HD streaming videos. Curated daily for consenting adult audiences.
             </p>
           </div>
 
@@ -115,7 +113,7 @@ export default function Footer() {
         {/* Bottom Bar: Copyright & Attribution */}
         <div className="pt-6 border-t border-[#1c1c1c] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#666]">
           <p className="text-center sm:text-left">
-            © 2026 Desi Hot Pic. All rights reserved.
+            © 2026 JustFap. All rights reserved.
           </p>
 
           <div className="flex flex-wrap items-center justify-center sm:justify-end gap-3 sm:gap-4 text-[11px]">

@@ -12,7 +12,7 @@ import { AdminDashboardSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Admin Dashboard — Desi Hot Pic",
+  title: "Admin Dashboard — JustFap",
   description: "Live MongoDB Atlas management metrics and recent uploads",
 };
 
