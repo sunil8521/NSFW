@@ -27,6 +27,7 @@ type MediaItem =
   | { type: "video"; poster: string; videoLinks: VideoLink[] };
 
 interface PostMediaViewerProps {
+  postId: string;
   title: string;
   thumbnailUrl: string;
   images: string[];
@@ -34,6 +35,7 @@ interface PostMediaViewerProps {
 }
 
 export default function PostMediaViewer({
+  postId,
   title,
   thumbnailUrl,
   images,
@@ -273,6 +275,7 @@ export default function PostMediaViewer({
               ) : (
                 <div className="w-full">
                   <VideoPlayer
+                    postId={postId}
                     videoLinks={activeItem.videoLinks}
                     title={title}
                     poster={activeItem.poster}

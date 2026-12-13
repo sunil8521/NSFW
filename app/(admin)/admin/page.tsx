@@ -2,7 +2,11 @@ import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth/dal";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { getQueryClient } from "@/lib/query-client";
-import { adminStatsQuery, adminPostsQuery } from "@/lib/queries/admin";
+import {
+  adminStatsQuery,
+  adminPaginatedPostsQuery,
+  adminAuditLogsQuery,
+} from "@/lib/queries/admin";
 import AdminDashboardClient from "@/components/admin/AdminDashboardClient";
 import { AdminDashboardSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
@@ -24,10 +28,11 @@ async function AdminDashboardServer() {
   const session = await requireAdmin();
   const queryClient = getQueryClient();
 
-  // Prefetch both queries on the server in parallel
+  // Prefetch metrics, recent 6 posts, and audit trail in parallel
   await Promise.all([
     queryClient.prefetchQuery(adminStatsQuery),
-    queryClient.prefetchQuery(adminPostsQuery),
+    queryClient.prefetchQuery(adminPaginatedPostsQuery({ page: 1, pageSize: 6 })),
+    queryClient.prefetchQuery(adminAuditLogsQuery),
   ]);
 
   return (

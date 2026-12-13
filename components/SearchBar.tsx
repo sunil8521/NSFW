@@ -50,7 +50,9 @@ export default function SearchBar({
         className={`absolute top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none transition-colors ${iconSizes[size]}`}
       />
       <input
-        type="search"
+        type="text"
+        inputMode="search"
+        enterKeyHint="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder={placeholder}
@@ -60,7 +62,7 @@ export default function SearchBar({
         <button
           type="button"
           onClick={() => setQuery("")}
-          className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-white rounded-md transition-colors"
+          className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-white rounded-md transition-colors cursor-pointer"
           aria-label="Clear search input"
         >
           <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />

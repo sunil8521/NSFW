@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --import ./tests/ts-resolver.mjs --test tests/*.test.ts"
   },
   "dependencies": {
     "@better-auth/mongo-adapter": "^1.7.27",

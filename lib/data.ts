@@ -1,20 +1,9 @@
 import { cacheLife, cacheTag } from "next/cache";
 import type { Post, Category } from "@/types/post";
 import { dbService } from "@/lib/db";
+import { CATEGORIES } from "@/lib/validation";
 
-const categories: Category[] = [
-  { slug: "trending", name: "Trending", description: "Hottest content right now", emoji: "🔥", postCount: 0 },
-  { slug: "desi", name: "Desi", description: "Indian & South Asian content", emoji: "🇮🇳", postCount: 0 },
-  { slug: "babe", name: "Babe", description: "Beautiful babes collection", emoji: "💋", postCount: 0 },
-  { slug: "couple", name: "Couple", description: "Couples content", emoji: "💑", postCount: 0 },
-  { slug: "solo", name: "Solo", description: "Solo performances", emoji: "🌟", postCount: 0 },
-  { slug: "webcam", name: "Webcam", description: "Webcam shows & streams", emoji: "📷", postCount: 0 },
-  { slug: "big-boobs", name: "Big Boobs", description: "Big boobs collection", emoji: "🍈", postCount: 0 },
-  { slug: "amateur", name: "Amateur", description: "Amateur homemade content", emoji: "🏠", postCount: 0 },
-  { slug: "milf", name: "MILF", description: "Mature women content", emoji: "👩", postCount: 0 },
-  { slug: "asian", name: "Asian", description: "Asian content collection", emoji: "🌸", postCount: 0 },
-  { slug: "lesbian", name: "Lesbian", description: "Girl on girl content", emoji: "👩‍❤️‍👩", postCount: 0 },
-];
+const categories: Category[] = CATEGORIES;
 
 export async function getTrendingPosts(limit = 10): Promise<Post[]> {
   "use cache";

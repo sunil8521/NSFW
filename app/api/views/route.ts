@@ -1,6 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { dbService } from "@/lib/db";
+import { dbService, type PostMetricKind } from "@/lib/db";
+import {
+  VISITOR_COOKIE_NAME,
+  signToken,
+  verifySignedToken,
+} from "@/lib/age-gate";
 
 const BOT_UA_PATTERN =
   /bot|crawler|spider|slurp|googlebot|bingbot|yandex|baidu|duckduckbot|facebookexternalhit|twitterbot|whatsapp|telegrambot|discordbot|headless|lighthouse|curl|wget|python-requests/i;
@@ -23,25 +28,50 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json().catch(() => null)) as {
       postId?: string;
+      kind?: string;
     } | null;
     const postId = body?.postId?.trim();
     if (!postId) {
       return NextResponse.json({ error: "Missing postId" }, { status: 400 });
     }
+    const kind: PostMetricKind = body?.kind === "play" ? "play" : "view";
 
+    const verifiedCookieId = verifySignedToken(
+      req.cookies.get(VISITOR_COOKIE_NAME)?.value,
+    );
     const forwarded = req.headers.get("x-forwarded-for");
     const ip =
-      forwarded?.split(",")[0]?.trim() ||
       req.headers.get("x-real-ip") ||
+      forwarded?.split(",")[0]?.trim() ||
       "unknown";
     const salt = process.env.BETTER_AUTH_SECRET || "zpo-view-salt";
 
+    // Use the server-signed HttpOnly visitor ID when present; otherwise fall
+    // back to a hashed IP+UA fingerprint so cookie-stripping bots stay bucketed.
+    const identitySource = verifiedCookieId
+      ? `vid:${verifiedCookieId}`
+      : `fp:${ip}:${userAgent}`;
     const visitorKey = createHash("sha256")
-      .update(`${salt}:${ip}:${userAgent}`)
+      .update(`${salt}:${identitySource}`)
       .digest("hex");
 
-    const counted = await dbService.incrementPostViews(postId, visitorKey);
-    return NextResponse.json({ counted });
+    const counted = await dbService.incrementPostMetrics(
+      postId,
+      visitorKey,
+      kind,
+    );
+
+    const response = NextResponse.json({ counted, kind });
+    if (!verifiedCookieId) {
+      response.cookies.set(VISITOR_COOKIE_NAME, signToken(randomUUID()), {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 6,
+        secure: process.env.NODE_ENV === "production",
+      });
+    }
+    return response;
   } catch {
     return NextResponse.json({ counted: false });
   }

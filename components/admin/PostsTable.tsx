@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { adminPostsQuery, adminStatsQuery } from "@/lib/queries/admin";
+import { adminPaginatedPostsQuery } from "@/lib/queries/admin";
+import { CATEGORIES } from "@/lib/validation";
 import { getSafeImageUrl } from "@/lib/utils";
 import {
   Search,
@@ -17,66 +18,66 @@ import {
   Heart,
   Images,
   Film,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
 } from "lucide-react";
 import { deletePostAction } from "@/actions/admin";
 import { formatViews, formatDate } from "@/lib/utils";
-import type { Post } from "@/types/post";
 
-export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) {
+const PAGE_SIZE = 20;
+
+export default function PostsTable() {
   const queryClient = useQueryClient();
-  const { data: posts = initialPosts || [] } = useQuery({
-    ...adminPostsQuery,
-    initialData: initialPosts,
-  });
 
-  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [queryInput, setQueryInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Filtered posts
-  const filteredPosts = posts.filter((post) => {
-    const matchesCategory =
-      categoryFilter === "all" || post.category === categoryFilter;
-    const q = query.toLowerCase().trim();
-    const matchesQuery =
-      !q ||
-      post.title.toLowerCase().includes(q) ||
-      post.uploader.toLowerCase().includes(q) ||
-      post.tags.some((t) => t.toLowerCase().includes(q));
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQuery(queryInput.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [queryInput]);
 
-    return matchesCategory && matchesQuery;
-  });
+  const { data, isFetching } = useQuery(
+    adminPaginatedPostsQuery({
+      page,
+      pageSize: PAGE_SIZE,
+      query: debouncedQuery,
+      category: categoryFilter,
+    }),
+  );
+
+  const posts = data?.posts || [];
+  const total = data?.total ?? 0;
+  const totalPages = data?.totalPages ?? 1;
+  const currentPage = data?.currentPage ?? page;
 
   const handleDelete = async (id: string) => {
     setDeletingId(id);
     setError(null);
 
-    // Optimistically update TanStack cache
-    const previousPosts = queryClient.getQueryData<Post[]>(adminPostsQuery.queryKey);
-    queryClient.setQueryData<Post[]>(adminPostsQuery.queryKey, (old) =>
-      old ? old.filter((p) => p.id !== id) : []
-    );
-
     try {
       await deletePostAction(id);
       setConfirmDeleteId(null);
-      // Invalidate queries in background
-      queryClient.invalidateQueries({ queryKey: ["admin", "posts"] });
-      queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin", "posts-page"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "stats"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "audit"] }),
+      ]);
     } catch (err: any) {
-      // Rollback on error
-      if (previousPosts) {
-        queryClient.setQueryData(adminPostsQuery.queryKey, previousPosts);
-      }
       setError(err?.message || "Failed to delete post");
     } finally {
       setDeletingId(null);
     }
   };
-
-  const categories = Array.from(new Set(posts.map((p) => p.category)));
 
   return (
     <div className="space-y-6">
@@ -85,7 +86,7 @@ export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) 
         <div>
           <h1 className="text-xl font-bold text-white font-display">Manage Posts</h1>
           <p className="text-xs text-zinc-400">
-            {posts.length} total posts in database
+            {total.toLocaleString()} matching posts in database
           </p>
         </div>
 
@@ -110,8 +111,8 @@ export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) 
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" />
           <input
             type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={queryInput}
+            onChange={(e) => setQueryInput(e.target.value)}
             placeholder="Search by title, tag, or uploader..."
             className="w-full pl-9 pr-4 py-2 rounded-xl bg-[#181818] border border-[#2b2b2b] text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
           />
@@ -121,13 +122,16 @@ export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) 
           <Filter className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <select
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setPage(1);
+            }}
             className="w-full md:w-44 px-3 py-2 rounded-xl bg-[#181818] border border-[#2b2b2b] text-xs text-white capitalize focus:outline-none focus:border-accent"
           >
             <option value="all">All Categories</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
+            {CATEGORIES.map((c) => (
+              <option key={c.slug} value={c.slug}>
+                {c.name}
               </option>
             ))}
           </select>
@@ -135,7 +139,7 @@ export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) 
       </div>
 
       {/* Table */}
-      <div className="p-5 rounded-2xl bg-[#121212] border border-[#222] overflow-hidden">
+      <div className="p-5 rounded-2xl bg-[#121212] border border-[#222] overflow-hidden space-y-4">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -149,7 +153,7 @@ export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) 
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1c1c1c]">
-              {filteredPosts.map((post) => (
+              {posts.map((post) => (
                 <tr key={post.id} className="hover:bg-[#161616] transition-colors group">
                   <td className="py-3.5 pl-2">
                     <div className="flex items-center gap-3">
@@ -267,16 +271,51 @@ export default function PostsTable({ initialPosts }: { initialPosts?: Post[] }) 
                 </tr>
               ))}
 
-              {filteredPosts.length === 0 && (
+              {posts.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-zinc-500">
-                    No posts matched your search criteria.
+                    {isFetching ? (
+                      <span className="inline-flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Loading posts...
+                      </span>
+                    ) : (
+                      "No posts matched your search criteria."
+                    )}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between pt-3 border-t border-[#1e1e1e] text-xs text-zinc-400">
+            <span>
+              Page {currentPage} of {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={currentPage <= 1 || isFetching}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1a1a1a] hover:bg-[#222] border border-[#2a2a2a] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages || isFetching}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1a1a1a] hover:bg-[#222] border border-[#2a2a2a] disabled:opacity-40 cursor-pointer"
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

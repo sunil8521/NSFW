@@ -26,6 +26,14 @@ export async function toggleSavePostAction(
     };
   }
 
+  if ((session.user as { banned?: boolean }).banned) {
+    return {
+      success: false,
+      saved: false,
+      error: "Your account is restricted from saving posts.",
+    };
+  }
+
   if (!postId) {
     return {
       success: false,

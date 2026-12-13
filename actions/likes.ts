@@ -20,6 +20,16 @@ export async function likePostAction(postId: string) {
     };
   }
 
+  if ((session.user as { banned?: boolean }).banned) {
+    return {
+      success: false,
+      error: "BANNED",
+      message: "Your account is restricted from liking posts.",
+      likes: 0,
+      alreadyLiked: false,
+    };
+  }
+
   const result = await dbService.likePost(session.user.id, postId);
 
   if (result.success) {

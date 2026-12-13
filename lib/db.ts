@@ -2,30 +2,40 @@ import { Types } from "mongoose";
 import type { Post } from "@/types/post";
 import { connectMongoose } from "./mongoose";
 import {
+  AdminAuditLogModel,
   CommentModel,
+  DailyMetricModel,
   LikeModel,
   PostModel,
   PostViewModel,
+  ReportModel,
   SavedPostModel,
   UploadedImageModel,
   UploadedVideoModel,
   UserModel,
   type CommentDocument,
-  type PopulatedUserRef,
   type PostDocument,
+  type PostMetricKind,
+  type ReportDocument,
+  type ReportStatus,
+  type ReportTargetType,
   type UploadedImageDocument,
   type UploadedVideoDocument,
+  type UserDocument,
 } from "@/models";
+import {
+  escapeRegex,
+  isDuplicateKeyError,
+  recordAdminAuditLog,
+  serializeComment,
+  serializePost,
+  toObjectId,
+  withTransaction,
+  type CommentItem,
+} from "./db-helpers";
 
-export interface CommentItem {
-  id: string;
-  postId: string;
-  userId: string;
-  userName: string;
-  userImage?: string | null;
-  content: string;
-  createdAt: string;
-}
+export type { CommentItem } from "./db-helpers";
+export type { PostMetricKind };
 
 export interface SavedPostItem {
   id: string;
@@ -51,6 +61,50 @@ export interface PaginatedPostsResult {
   currentPage: number;
 }
 
+export interface PaginatedCommentsResult {
+  comments: CommentItem[];
+  total: number;
+  hasMore: boolean;
+}
+
+export interface AdminReportItem {
+  id: string;
+  targetType: ReportTargetType;
+  postId?: string;
+  postTitle?: string;
+  commentId?: string;
+  commentContent?: string;
+  reporterName?: string;
+  contactEmail?: string;
+  targetUrl?: string;
+  reason: string;
+  details?: string;
+  status: ReportStatus;
+  adminNotes?: string;
+  createdAt: string;
+}
+
+export interface AdminUserItem {
+  id: string;
+  name: string;
+  email: string;
+  image?: string | null;
+  u: number;
+  banned: boolean;
+  banReason?: string | null;
+  createdAt?: string;
+}
+
+export interface AdminAuditItem {
+  id: string;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+  createdAt: string;
+}
+
 export interface CreatePostInput extends Omit<Post, "id" | "stats"> {
   id?: string;
   uploaderUser?: string;
@@ -60,87 +114,22 @@ export interface CreatePostInput extends Omit<Post, "id" | "stats"> {
 type PostFilter = Record<string, unknown>;
 type PostSort = Record<string, 1 | -1>;
 
-function toObjectId(id: string): Types.ObjectId | null {
-  if (!id || !/^[0-9a-fA-F]{24}$/.test(id) || !Types.ObjectId.isValid(id)) {
-    return null;
-  }
-  return new Types.ObjectId(id);
-}
+const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
-function isPopulatedRef(
-  val: unknown,
-): val is { _id: Types.ObjectId; name?: string; image?: string | null } {
-  return Boolean(
-    val && typeof val === "object" && "_id" in val && !("_bsontype" in val),
-  );
-}
-
-function serializePost(doc: PostDocument): Post {
-  const populatedAuthor = isPopulatedRef(doc.uploaderUser)
-    ? doc.uploaderUser
-    : null;
-
-  return {
-    id: doc._id.toString(),
-    title: doc.title,
-    slug: doc.slug,
-    ...(doc.description !== undefined ? { description: doc.description } : {}),
-    category: doc.category,
-    tags: doc.tags ?? [],
-    uploader: populatedAuthor?.name || doc.uploader,
-    uploadDate: doc.uploadDate,
-    thumbnailUrl: doc.thumbnailUrl ?? "",
-    images: doc.images ?? [],
-    videoLinks: (doc.videoLinks ?? []).map((v) => ({
-      label: v.label,
-      url: v.url,
-      provider: v.provider,
-    })),
-    stats: {
-      views: doc.stats?.views ?? 0,
-      likes: doc.stats?.likes ?? 0,
-      comments: doc.stats?.comments ?? 0,
-      photoCount: doc.stats?.photoCount ?? 0,
-      videoCount: doc.stats?.videoCount ?? 0,
-    },
-  };
-}
-
-function serializeComment(
-  doc: CommentDocument,
-  fallbackName = "Anonymous",
-  fallbackImage: string | null = null,
-): CommentItem {
-  const populatedUser = isPopulatedRef(doc.user)
-    ? (doc.user as PopulatedUserRef)
-    : null;
-
-  return {
-    id: doc._id.toString(),
-    postId: doc.post.toString(),
-    userId: populatedUser ? populatedUser._id.toString() : doc.user.toString(),
-    userName: populatedUser?.name || fallbackName,
-    userImage:
-      populatedUser && populatedUser.image !== undefined
-        ? populatedUser.image
-        : fallbackImage,
-    content: doc.content,
-    createdAt: doc.createdAt,
-  };
-}
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function getUtcDateKey(offsetDays = 0): string {
+  const d = new Date(Date.now() - offsetDays * 86400 * 1000);
+  return d.toISOString().slice(0, 10);
 }
 
 function buildSearchFilter(query: string): PostFilter {
-  const regex = new RegExp(escapeRegex(query), "i");
+  const clean = query.slice(0, 120);
+  const regex = new RegExp(escapeRegex(clean), "i");
   return {
     $or: [
       { title: { $regex: regex } },
-      { description: { $regex: regex } },
       { tags: { $in: [regex] } },
       { category: { $regex: regex } },
+      { description: { $regex: regex } },
     ],
   };
 }
@@ -179,6 +168,7 @@ export const dbService = {
     await connectMongoose();
     const docs = await PostModel.find({})
       .sort({ uploadDate: -1 })
+      .limit(200)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -192,11 +182,48 @@ export const dbService = {
     return queryPaginatedPosts({}, { uploadDate: -1 }, page, pageSize);
   },
 
+  async getPaginatedAdminPosts({
+    page = 1,
+    pageSize = 15,
+    query = "",
+    category = "all",
+  }: {
+    page?: number;
+    pageSize?: number;
+    query?: string;
+    category?: string;
+  } = {}): Promise<PaginatedPostsResult> {
+    const conditions: PostFilter[] = [];
+    const trimmedQuery = query.trim();
+    if (trimmedQuery) {
+      const regex = new RegExp(escapeRegex(trimmedQuery.slice(0, 120)), "i");
+      conditions.push({
+        $or: [
+          { title: { $regex: regex } },
+          { uploader: { $regex: regex } },
+          { tags: { $in: [regex] } },
+        ],
+      });
+    }
+    if (category && category !== "all") {
+      conditions.push({ category });
+    }
+    const filter =
+      conditions.length === 0
+        ? {}
+        : conditions.length === 1
+          ? conditions[0]
+          : { $and: conditions };
+
+    return queryPaginatedPosts(filter, { uploadDate: -1 }, page, pageSize);
+  },
+
   async getTrendingPosts(limit = 10): Promise<Post[]> {
     await connectMongoose();
+    const safeLimit = Math.min(Math.max(1, limit), 50);
     const docs = await PostModel.find({})
       .sort({ "stats.likes": -1, uploadDate: -1 })
-      .limit(limit)
+      .limit(safeLimit)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -205,9 +232,10 @@ export const dbService = {
 
   async getMostViewedPosts(limit = 10): Promise<Post[]> {
     await connectMongoose();
+    const safeLimit = Math.min(Math.max(1, limit), 50);
     const docs = await PostModel.find({})
       .sort({ "stats.views": -1, uploadDate: -1 })
-      .limit(limit)
+      .limit(safeLimit)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -230,6 +258,7 @@ export const dbService = {
     await connectMongoose();
     const docs = await PostModel.find({ category: categorySlug })
       .sort({ uploadDate: -1 })
+      .limit(100)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -254,6 +283,7 @@ export const dbService = {
     await connectMongoose();
     const docs = await PostModel.find({ tags: tag })
       .sort({ uploadDate: -1 })
+      .limit(100)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -265,7 +295,7 @@ export const dbService = {
     page = 1,
     pageSize = 12,
   ): Promise<PaginatedPostsResult> {
-    const escaped = escapeRegex(tag).replace(/-/g, "[- ]?");
+    const escaped = escapeRegex(tag.slice(0, 60)).replace(/-/g, "[- ]?");
     const regex = new RegExp(`^${escaped}$`, "i");
     return queryPaginatedPosts(
       { tags: { $regex: regex } },
@@ -282,6 +312,7 @@ export const dbService = {
 
     const docs = await PostModel.find(buildSearchFilter(trimmed))
       .sort({ uploadDate: -1 })
+      .limit(50)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -309,6 +340,7 @@ export const dbService = {
 
   async getRelatedPosts(currentPost: Post, limit = 8): Promise<Post[]> {
     const postObjectId = toObjectId(currentPost.id);
+    const safeLimit = Math.min(Math.max(1, limit), 24);
     await connectMongoose();
 
     const docs = await PostModel.find({
@@ -318,7 +350,8 @@ export const dbService = {
         { tags: { $in: currentPost.tags } },
       ],
     })
-      .limit(limit)
+      .sort({ "stats.likes": -1, uploadDate: -1 })
+      .limit(safeLimit)
       .populate("uploaderUser", "name")
       .lean<PostDocument[]>();
 
@@ -346,6 +379,7 @@ export const dbService = {
       videoLinks: postData.videoLinks,
       stats: {
         views: postData.stats?.views ?? 0,
+        plays: postData.stats?.plays ?? 0,
         likes: postData.stats?.likes ?? 0,
         comments: postData.stats?.comments ?? 0,
         photoCount: postData.images?.length ?? 0,
@@ -402,54 +436,76 @@ export const dbService = {
     const postObjectId = toObjectId(id);
     if (!postObjectId) return false;
 
-    await connectMongoose();
-    const res = await PostModel.deleteOne({ _id: postObjectId });
-    if (res.deletedCount > 0) {
+    return withTransaction(async (session) => {
+      const res = await PostModel.deleteOne(
+        { _id: postObjectId },
+        { session },
+      );
+      if (res.deletedCount === 0) return false;
+
       await Promise.all([
-        LikeModel.deleteMany({ post: postObjectId }),
-        CommentModel.deleteMany({ post: postObjectId }),
-        SavedPostModel.deleteMany({ post: postObjectId }),
-        PostViewModel.deleteMany({ post: postObjectId }),
+        LikeModel.deleteMany({ post: postObjectId }, { session }),
+        CommentModel.deleteMany({ post: postObjectId }, { session }),
+        SavedPostModel.deleteMany({ post: postObjectId }, { session }),
+        PostViewModel.deleteMany({ post: postObjectId }, { session }),
+        DailyMetricModel.deleteMany({ post: postObjectId }, { session }),
+        ReportModel.deleteMany({ post: postObjectId }, { session }),
       ]);
       return true;
-    }
-    return false;
+    });
   },
 
-  // ─── ENGAGEMENT: DEDUPLICATED VIEWS ───────────────
+  // ─── ENGAGEMENT: DEDUPLICATED VIEWS & VIDEO PLAYS ─
+  async incrementPostMetrics(
+    postId: string,
+    visitorKey: string,
+    kind: PostMetricKind = "view",
+  ): Promise<boolean> {
+    const postObjectId = toObjectId(postId);
+    if (!postObjectId || !visitorKey) return false;
+
+    await connectMongoose();
+    const postExists = await PostModel.exists({ _id: postObjectId });
+    if (!postExists) return false;
+
+    const windowBucket = Math.floor(Date.now() / SIX_HOURS_MS);
+    try {
+      await PostViewModel.create({
+        post: postObjectId,
+        visitorKey,
+        kind,
+        windowBucket,
+        createdAt: new Date(),
+      });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        return false;
+      }
+      throw err;
+    }
+
+    const field = kind === "play" ? "stats.plays" : "stats.views";
+    const dailyField = kind === "play" ? "plays" : "views";
+    const todayKey = getUtcDateKey(0);
+
+    await Promise.all([
+      PostModel.updateOne({ _id: postObjectId }, { $inc: { [field]: 1 } }),
+      DailyMetricModel.updateOne(
+        { date: todayKey, post: postObjectId },
+        { $inc: { [dailyField]: 1 } },
+        { upsert: true },
+      ),
+    ]);
+
+    return true;
+  },
+
   async incrementPostViews(
     postId: string,
     visitorKey?: string,
   ): Promise<boolean> {
-    const postObjectId = toObjectId(postId);
-    if (!postObjectId) return false;
-
-    await connectMongoose();
-    if (visitorKey) {
-      try {
-        await PostViewModel.create({
-          post: postObjectId,
-          visitorKey,
-          createdAt: new Date(),
-        });
-      } catch (err: unknown) {
-        if (
-          typeof err === "object" &&
-          err !== null &&
-          "code" in err &&
-          (err as { code?: number }).code === 11000
-        ) {
-          return false;
-        }
-        throw err;
-      }
-    }
-
-    await PostModel.updateOne(
-      { _id: postObjectId },
-      { $inc: { "stats.views": 1 } },
-    );
-    return true;
+    if (!visitorKey) return false;
+    return this.incrementPostMetrics(postId, visitorKey, "view");
   },
 
   async getSitemapEntries(): Promise<{
@@ -459,6 +515,7 @@ export const dbService = {
     await connectMongoose();
     const docs = await PostModel.find({})
       .sort({ uploadDate: -1 })
+      .limit(5000)
       .select("_id uploadDate updatedAt tags")
       .lean<
         {
@@ -483,11 +540,11 @@ export const dbService = {
 
     return {
       posts,
-      tags: Array.from(tagSet),
+      tags: Array.from(tagSet).slice(0, 2000),
     };
   },
 
-  // ─── ENGAGEMENT: ONE-WAY LIKES (REFERENCED) ───────
+  // ─── ENGAGEMENT: ONE-WAY LIKES (TRANSACTIONAL) ───
   async hasUserLiked(userId: string, postId: string): Promise<boolean> {
     const userObjectId = toObjectId(userId);
     const postObjectId = toObjectId(postId);
@@ -521,34 +578,64 @@ export const dbService = {
       };
     }
 
-    await connectMongoose();
-    const existing = await LikeModel.exists({
-      user: userObjectId,
-      post: postObjectId,
-    });
-    if (existing) {
-      const post = await this.getPostById(postId);
-      return {
-        success: false,
-        alreadyLiked: true,
-        likes: post?.stats.likes ?? 0,
-        message: "You already liked this post",
-      };
-    }
-
     try {
-      await LikeModel.create({
-        post: postObjectId,
-        user: userObjectId,
-        createdAt: new Date().toISOString(),
+      return await withTransaction(async (session) => {
+        const post = await PostModel.findById(postObjectId)
+          .select("stats.likes")
+          .session(session)
+          .lean<{ stats?: { likes?: number } } | null>();
+
+        if (!post) {
+          return {
+            success: false,
+            alreadyLiked: false,
+            likes: 0,
+            message: "Post not found",
+          };
+        }
+
+        const existing = await LikeModel.exists({
+          user: userObjectId,
+          post: postObjectId,
+        }).session(session);
+
+        if (existing) {
+          return {
+            success: false,
+            alreadyLiked: true,
+            likes: post.stats?.likes ?? 0,
+            message: "You already liked this post",
+          };
+        }
+
+        await LikeModel.create(
+          [
+            {
+              post: postObjectId,
+              user: userObjectId,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+          { session },
+        );
+
+        const updated = await PostModel.findByIdAndUpdate(
+          postObjectId,
+          { $inc: { "stats.likes": 1 } },
+          { returnDocument: "after", session },
+        )
+          .select("stats.likes")
+          .lean<{ stats?: { likes?: number } } | null>();
+
+        return {
+          success: true,
+          alreadyLiked: false,
+          likes: updated?.stats?.likes ?? 1,
+          message: "Post liked!",
+        };
       });
-    } catch (err: unknown) {
-      if (
-        typeof err === "object" &&
-        err !== null &&
-        "code" in err &&
-        (err as { code?: number }).code === 11000
-      ) {
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
         const post = await this.getPostById(postId);
         return {
           success: false,
@@ -559,22 +646,9 @@ export const dbService = {
       }
       throw err;
     }
-
-    const updatedPost = await PostModel.findByIdAndUpdate(
-      postObjectId,
-      { $inc: { "stats.likes": 1 } },
-      { returnDocument: "after" },
-    ).lean<PostDocument | null>();
-
-    return {
-      success: true,
-      alreadyLiked: false,
-      likes: updatedPost?.stats.likes ?? 1,
-      message: "Post liked!",
-    };
   },
 
-  // ─── BOOKMARKS (SAVED POSTS WITH REF + POPULATE) ───
+  // ─── BOOKMARKS (RACE-SAFE) ────────────────────────
   async getSavedPostIds(userId: string): Promise<string[]> {
     const userObjectId = toObjectId(userId);
     if (!userObjectId) return [];
@@ -612,20 +686,32 @@ export const dbService = {
     }
 
     await connectMongoose();
-    const existing = await SavedPostModel.findOneAndDelete({
+    const postExists = await PostModel.exists({ _id: postObjectId });
+    if (!postExists) {
+      throw new Error("Post not found");
+    }
+
+    const deleted = await SavedPostModel.findOneAndDelete({
       user: userObjectId,
       post: postObjectId,
     });
-    if (existing) {
+    if (deleted) {
       return { saved: false };
     }
 
-    await SavedPostModel.create({
-      post: postObjectId,
-      user: userObjectId,
-      createdAt: new Date().toISOString(),
-    });
-    return { saved: true };
+    try {
+      await SavedPostModel.create({
+        post: postObjectId,
+        user: userObjectId,
+        createdAt: new Date().toISOString(),
+      });
+      return { saved: true };
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        return { saved: true };
+      }
+      throw err;
+    }
   },
 
   async getSavedPostsForUser(userId: string): Promise<Post[]> {
@@ -635,6 +721,7 @@ export const dbService = {
     await connectMongoose();
     const savedDocs = await SavedPostModel.find({ user: userObjectId })
       .sort({ createdAt: -1 })
+      .limit(100)
       .populate<{ post: PostDocument | null }>({
         path: "post",
         populate: { path: "uploaderUser", select: "name" },
@@ -647,18 +734,45 @@ export const dbService = {
       .map(serializePost);
   },
 
-  // ─── COMMENTS (REFERENCED + POPULATED USER) ────────
-  async getCommentsForPost(postId: string): Promise<CommentItem[]> {
+  // ─── COMMENTS (PAGINATED + TRANSACTIONAL) ─────────
+  async getPaginatedCommentsForPost(
+    postId: string,
+    page = 1,
+    limit = 20,
+  ): Promise<PaginatedCommentsResult> {
     const postObjectId = toObjectId(postId);
-    if (!postObjectId) return [];
+    if (!postObjectId) {
+      return { comments: [], total: 0, hasMore: false };
+    }
 
     await connectMongoose();
-    const docs = await CommentModel.find({ post: postObjectId })
-      .sort({ createdAt: -1 })
-      .populate("user", "name image")
-      .lean<CommentDocument[]>();
+    const safeLimit = Math.min(Math.max(1, limit), 50);
+    const safePage = Math.max(1, page);
+    const skip = (safePage - 1) * safeLimit;
 
-    return docs.map((doc) => serializeComment(doc));
+    const [total, docs] = await Promise.all([
+      CommentModel.countDocuments({ post: postObjectId }),
+      CommentModel.find({ post: postObjectId })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .populate("user", "name image")
+        .lean<CommentDocument[]>(),
+    ]);
+
+    return {
+      comments: docs.map((doc) => serializeComment(doc)),
+      total,
+      hasMore: skip + docs.length < total,
+    };
+  },
+
+  async getCommentsForPost(
+    postId: string,
+    limit = 20,
+  ): Promise<CommentItem[]> {
+    const res = await this.getPaginatedCommentsForPost(postId, 1, limit);
+    return res.comments;
   },
 
   async addComment(
@@ -674,24 +788,38 @@ export const dbService = {
       throw new Error("Invalid post or user reference");
     }
 
-    await connectMongoose();
-    const created = await CommentModel.create({
-      post: postObjectId,
-      user: userObjectId,
-      content,
-      createdAt: new Date().toISOString(),
-    });
+    const commentDoc = await withTransaction(async (session) => {
+      const postExists = await PostModel.exists({ _id: postObjectId }).session(
+        session,
+      );
+      if (!postExists) {
+        throw new Error("Post no longer exists");
+      }
 
-    await Promise.all([
-      created.populate("user", "name image"),
-      PostModel.updateOne(
+      const [created] = await CommentModel.create(
+        [
+          {
+            post: postObjectId,
+            user: userObjectId,
+            content,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        { session },
+      );
+
+      await PostModel.updateOne(
         { _id: postObjectId },
         { $inc: { "stats.comments": 1 } },
-      ),
-    ]);
+        { session },
+      );
 
+      return created;
+    });
+
+    await commentDoc.populate("user", "name image");
     return serializeComment(
-      created.toObject() as CommentDocument,
+      commentDoc.toObject() as CommentDocument,
       userName,
       userImage,
     );
@@ -702,48 +830,400 @@ export const dbService = {
     const userObjectId = toObjectId(userId);
     if (!commentObjectId || !userObjectId) return false;
 
-    await connectMongoose();
-    const deleted = await CommentModel.findOneAndDelete({
-      _id: commentObjectId,
-      user: userObjectId,
-    }).lean<CommentDocument | null>();
+    return withTransaction(async (session) => {
+      const deleted = await CommentModel.findOneAndDelete(
+        { _id: commentObjectId, user: userObjectId },
+        { session },
+      ).lean<CommentDocument | null>();
 
-    if (deleted) {
+      if (!deleted) return false;
+
       await PostModel.updateOne(
-        { _id: deleted.post },
+        { _id: deleted.post, "stats.comments": { $gt: 0 } },
         { $inc: { "stats.comments": -1 } },
+        { session },
       );
       return true;
-    }
-    return false;
+    });
   },
 
-  // ─── ADMIN DASHBOARD STATS ────────────────────────
+  // ─── ADMIN ANALYTICS & DASHBOARD STATS ────────────
   async getAdminStats() {
     await connectMongoose();
-    const [totalPosts, totalUsers, totalComments, engagementAgg] =
-      await Promise.all([
-        PostModel.countDocuments(),
-        UserModel.countDocuments(),
-        CommentModel.countDocuments(),
-        PostModel.aggregate<{ totalLikes: number; totalViews: number }>([
-          {
-            $group: {
-              _id: null,
-              totalLikes: { $sum: "$stats.likes" },
-              totalViews: { $sum: "$stats.views" },
-            },
+    const today = getUtcDateKey(0);
+    const sevenDaysAgo = getUtcDateKey(6);
+    const thirtyDaysAgo = getUtcDateKey(29);
+
+    const [
+      totalPosts,
+      totalUsers,
+      totalComments,
+      openReports,
+      engagementAgg,
+      dailyAgg,
+    ] = await Promise.all([
+      PostModel.countDocuments(),
+      UserModel.countDocuments(),
+      CommentModel.countDocuments(),
+      ReportModel.countDocuments({ status: "open" }),
+      PostModel.aggregate<{
+        totalLikes: number;
+        totalViews: number;
+        totalPlays: number;
+      }>([
+        {
+          $group: {
+            _id: null,
+            totalLikes: { $sum: "$stats.likes" },
+            totalViews: { $sum: "$stats.views" },
+            totalPlays: { $sum: { $ifNull: ["$stats.plays", 0] } },
           },
-        ]),
-      ]);
+        },
+      ]),
+      DailyMetricModel.aggregate<{
+        viewsToday: number;
+        playsToday: number;
+        views7d: number;
+        plays7d: number;
+        views30d: number;
+        plays30d: number;
+      }>([
+        { $match: { date: { $gte: thirtyDaysAgo } } },
+        {
+          $group: {
+            _id: null,
+            viewsToday: {
+              $sum: { $cond: [{ $eq: ["$date", today] }, "$views", 0] },
+            },
+            playsToday: {
+              $sum: { $cond: [{ $eq: ["$date", today] }, "$plays", 0] },
+            },
+            views7d: {
+              $sum: { $cond: [{ $gte: ["$date", sevenDaysAgo] }, "$views", 0] },
+            },
+            plays7d: {
+              $sum: { $cond: [{ $gte: ["$date", sevenDaysAgo] }, "$plays", 0] },
+            },
+            views30d: { $sum: "$views" },
+            plays30d: { $sum: "$plays" },
+          },
+        },
+      ]),
+    ]);
 
     return {
       totalPosts,
       totalUsers,
       totalComments,
+      openReports,
       totalLikes: engagementAgg[0]?.totalLikes ?? 0,
       totalViews: engagementAgg[0]?.totalViews ?? 0,
+      totalPlays: engagementAgg[0]?.totalPlays ?? 0,
+      viewsToday: dailyAgg[0]?.viewsToday ?? 0,
+      playsToday: dailyAgg[0]?.playsToday ?? 0,
+      views7d: dailyAgg[0]?.views7d ?? 0,
+      plays7d: dailyAgg[0]?.plays7d ?? 0,
+      views30d: dailyAgg[0]?.views30d ?? 0,
+      plays30d: dailyAgg[0]?.plays30d ?? 0,
     };
+  },
+
+  // ─── REPORTS & MODERATION ─────────────────────────
+  async createReport({
+    targetType,
+    postId,
+    commentId,
+    reporterUserId,
+    reporterKey,
+    contactEmail,
+    targetUrl,
+    reason,
+    details,
+  }: {
+    targetType: ReportTargetType;
+    postId?: string;
+    commentId?: string;
+    reporterUserId?: string;
+    reporterKey: string;
+    contactEmail?: string;
+    targetUrl?: string;
+    reason: string;
+    details?: string;
+  }) {
+    await connectMongoose();
+    const postObj = postId ? toObjectId(postId) : null;
+    const commentObj = commentId ? toObjectId(commentId) : null;
+    const reporterObj = reporterUserId ? toObjectId(reporterUserId) : null;
+
+    const existing = await ReportModel.findOne({
+      reporterKey,
+      targetType,
+      post: postObj,
+      comment: commentObj,
+      status: "open",
+    }).lean();
+
+    if (existing) {
+      return { alreadyReported: true };
+    }
+
+    await ReportModel.create({
+      targetType,
+      post: postObj,
+      comment: commentObj,
+      reporterUser: reporterObj,
+      reporterKey,
+      contactEmail,
+      targetUrl,
+      reason,
+      details,
+      status: "open",
+    });
+
+    return { alreadyReported: false };
+  },
+
+  async getAdminReports(
+    status: ReportStatus | "all" = "open",
+    page = 1,
+    pageSize = 20,
+  ): Promise<{
+    reports: AdminReportItem[];
+    total: number;
+    totalPages: number;
+    currentPage: number;
+  }> {
+    await connectMongoose();
+    const filter = status === "all" ? {} : { status };
+    const safeLimit = Math.min(Math.max(1, pageSize), 50);
+    const total = await ReportModel.countDocuments(filter);
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+    const validPage = Math.max(1, Math.min(page, totalPages));
+    const skip = (validPage - 1) * safeLimit;
+
+    const docs = await ReportModel.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(safeLimit)
+      .populate("post", "title")
+      .populate("comment", "content")
+      .populate("reporterUser", "name email")
+      .lean<
+        (Omit<ReportDocument, "post" | "comment" | "reporterUser"> & {
+          post?: { _id: Types.ObjectId; title?: string } | null;
+          comment?: { _id: Types.ObjectId; content?: string } | null;
+          reporterUser?: { _id: Types.ObjectId; name?: string } | null;
+        })[]
+      >();
+
+    return {
+      reports: docs.map((d) => ({
+        id: d._id.toString(),
+        targetType: d.targetType,
+        postId: d.post?._id?.toString(),
+        postTitle: d.post?.title,
+        commentId: d.comment?._id?.toString(),
+        commentContent: d.comment?.content,
+        reporterName: d.reporterUser?.name,
+        contactEmail: d.contactEmail,
+        targetUrl: d.targetUrl,
+        reason: d.reason,
+        details: d.details,
+        status: d.status,
+        adminNotes: d.adminNotes,
+        createdAt: d.createdAt.toISOString(),
+      })),
+      total,
+      totalPages,
+      currentPage: validPage,
+    };
+  },
+
+  async resolveAdminReport({
+    reportId,
+    adminId,
+    adminEmail,
+    nextStatus,
+    adminNotes,
+    deleteTarget = false,
+  }: {
+    reportId: string;
+    adminId: string;
+    adminEmail: string;
+    nextStatus: "resolved" | "dismissed";
+    adminNotes?: string;
+    deleteTarget?: boolean;
+  }): Promise<boolean> {
+    const reportObj = toObjectId(reportId);
+    const adminObj = toObjectId(adminId);
+    if (!reportObj || !adminObj) return false;
+
+    await connectMongoose();
+    const report = await ReportModel.findById(reportObj).lean();
+    if (!report) return false;
+
+    if (deleteTarget) {
+      if (report.targetType === "comment" && report.comment) {
+        const deletedComment = await CommentModel.findByIdAndDelete(
+          report.comment,
+        ).lean();
+        if (deletedComment) {
+          await PostModel.updateOne(
+            { _id: deletedComment.post, "stats.comments": { $gt: 0 } },
+            { $inc: { "stats.comments": -1 } },
+          );
+        }
+      } else if (report.post) {
+        await this.deletePost(report.post.toString());
+      }
+    }
+
+    await ReportModel.updateOne(
+      { _id: reportObj },
+      {
+        $set: {
+          status: nextStatus,
+          resolvedBy: adminObj,
+          adminNotes: adminNotes?.trim() || undefined,
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    await recordAdminAuditLog({
+      actorId: adminId,
+      actorEmail: adminEmail,
+      action: deleteTarget ? "report.resolve_and_delete" : `report.${nextStatus}`,
+      targetType: report.targetType,
+      targetId: report._id.toString(),
+      summary: `${nextStatus} ${report.targetType} report (${report.reason})`,
+    });
+
+    return true;
+  },
+
+  // ─── ADMIN USER MANAGEMENT ────────────────────────
+  async getAdminUsers({
+    page = 1,
+    pageSize = 20,
+    query = "",
+  }: {
+    page?: number;
+    pageSize?: number;
+    query?: string;
+  } = {}): Promise<{
+    users: AdminUserItem[];
+    total: number;
+    totalPages: number;
+    currentPage: number;
+  }> {
+    await connectMongoose();
+    const trimmed = query.trim();
+    const filter = trimmed
+      ? {
+          $or: [
+            { name: { $regex: new RegExp(escapeRegex(trimmed), "i") } },
+            { email: { $regex: new RegExp(escapeRegex(trimmed), "i") } },
+          ],
+        }
+      : {};
+
+    const safeLimit = Math.min(Math.max(1, pageSize), 50);
+    const total = await UserModel.countDocuments(filter);
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+    const validPage = Math.max(1, Math.min(page, totalPages));
+    const skip = (validPage - 1) * safeLimit;
+
+    const docs = await UserModel.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(safeLimit)
+      .lean<UserDocument[]>();
+
+    return {
+      users: docs.map((u) => ({
+        id: u._id.toString(),
+        name: u.name || "Unnamed User",
+        email: u.email,
+        image: u.image ?? null,
+        u: u.u ?? 0,
+        banned: Boolean(u.banned),
+        banReason: u.banReason ?? null,
+        createdAt:
+          u.createdAt instanceof Date ? u.createdAt.toISOString() : undefined,
+      })),
+      total,
+      totalPages,
+      currentPage: validPage,
+    };
+  },
+
+  async updateUserModeration({
+    targetUserId,
+    actorId,
+    actorEmail,
+    banned,
+    banReason,
+    roleU,
+  }: {
+    targetUserId: string;
+    actorId: string;
+    actorEmail: string;
+    banned?: boolean;
+    banReason?: string | null;
+    roleU?: number;
+  }): Promise<boolean> {
+    if (targetUserId === actorId) {
+      throw new Error("You cannot change your own admin status or ban yourself.");
+    }
+    const userObj = toObjectId(targetUserId);
+    if (!userObj) return false;
+
+    await connectMongoose();
+    const update: Record<string, unknown> = {};
+    if (typeof banned === "boolean") {
+      update.banned = banned;
+      update.banReason = banned ? (banReason?.trim() || "Violation of terms") : null;
+    }
+    if (roleU === 0 || roleU === 1) {
+      update.u = roleU;
+    }
+
+    const res = await UserModel.updateOne({ _id: userObj }, { $set: update });
+    if (res.matchedCount === 0) return false;
+
+    await recordAdminAuditLog({
+      actorId,
+      actorEmail,
+      action:
+        typeof banned === "boolean"
+          ? banned
+            ? "user.ban"
+            : "user.unban"
+          : "user.role_update",
+      targetType: "user",
+      targetId: targetUserId,
+      summary: `Updated user ${targetUserId}: ${JSON.stringify(update)}`,
+    });
+    return true;
+  },
+
+  async getRecentAuditLogs(limit = 15): Promise<AdminAuditItem[]> {
+    await connectMongoose();
+    const docs = await AdminAuditLogModel.find({})
+      .sort({ createdAt: -1 })
+      .limit(Math.min(limit, 50))
+      .lean();
+
+    return docs.map((d) => ({
+      id: d._id.toString(),
+      actorEmail: d.actorEmail,
+      action: d.action,
+      targetType: d.targetType,
+      targetId: d.targetId,
+      summary: d.summary,
+      createdAt: d.createdAt.toISOString(),
+    }));
   },
 
   // ─── UPLOADED VIDEOS (MEDIA LIBRARY) ──────────────
@@ -751,6 +1231,7 @@ export const dbService = {
     await connectMongoose();
     return UploadedVideoModel.find({})
       .sort({ createdAt: -1 })
+      .limit(200)
       .select("-_id")
       .lean<UploadedVideoItem[]>();
   },
@@ -760,6 +1241,15 @@ export const dbService = {
     return UploadedVideoModel.findOne({ id })
       .select("-_id")
       .lean<UploadedVideoItem | null>();
+  },
+
+  async isVideoReferencedByAnyPost(urls: string[]): Promise<boolean> {
+    const clean = urls.map((u) => u.trim()).filter(Boolean);
+    if (clean.length === 0) return false;
+
+    await connectMongoose();
+    const used = await PostModel.exists({ "videoLinks.url": { $in: clean } });
+    return Boolean(used);
   },
 
   async createUploadedVideo(
@@ -792,6 +1282,7 @@ export const dbService = {
     await connectMongoose();
     return UploadedImageModel.find({})
       .sort({ createdAt: -1 })
+      .limit(200)
       .select("-_id")
       .lean<UploadedImageItem[]>();
   },

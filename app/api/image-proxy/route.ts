@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parseProxyImageUrl } from "@/lib/validation";
 
-function isAllowedImageHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  return lower === "imagetwist.com" || lower.endsWith(".imagetwist.com");
-}
+const MAX_PROXY_BYTES = 15 * 1024 * 1024; // 15 MB cap
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -13,15 +11,12 @@ export async function GET(req: NextRequest) {
     return new NextResponse("Missing url parameter", { status: 400 });
   }
 
-  try {
-    const parsed = new URL(targetUrl);
-    if (
-      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-      !isAllowedImageHost(parsed.hostname)
-    ) {
-      return new NextResponse("Forbidden domain", { status: 403 });
-    }
+  const parsed = parseProxyImageUrl(targetUrl);
+  if (!parsed) {
+    return new NextResponse("Forbidden URL or host", { status: 403 });
+  }
 
+  try {
     const upstream = await fetch(parsed.toString(), {
       headers: {
         "User-Agent":
@@ -43,9 +38,35 @@ export async function GET(req: NextRequest) {
       return new NextResponse("Invalid upstream content type", { status: 415 });
     }
 
-    const arrayBuffer = await upstream.arrayBuffer();
+    const declaredLength = Number(upstream.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_PROXY_BYTES) {
+      return new NextResponse("Image exceeds 15 MB limit", { status: 413 });
+    }
 
-    return new NextResponse(arrayBuffer, {
+    if (!upstream.body) {
+      return new NextResponse("Empty upstream body", { status: 502 });
+    }
+
+    const reader = upstream.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        received += value.byteLength;
+        if (received > MAX_PROXY_BYTES) {
+          await reader.cancel().catch(() => {});
+          return new NextResponse("Image exceeds 15 MB limit", { status: 413 });
+        }
+        chunks.push(value);
+      }
+    }
+
+    const body = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+
+    return new NextResponse(body, {
       headers: {
         "Content-Type": contentType,
         "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable",
@@ -53,8 +74,7 @@ export async function GET(req: NextRequest) {
         Vary: "Accept",
       },
     });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Proxy error";
-    return new NextResponse(message, { status: 500 });
+  } catch {
+    return new NextResponse("Upstream image fetch failed", { status: 502 });
   }
 }

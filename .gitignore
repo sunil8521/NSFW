@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local user/post media
+/public/images/posts/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

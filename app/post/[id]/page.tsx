@@ -104,8 +104,15 @@ function CommentsSkeleton() {
 
 async function DynamicComments({ postId }: { postId: string }) {
   await connection();
-  const initialComments = await dbService.getCommentsForPost(postId);
-  return <CommentSection postId={postId} initialComments={initialComments} />;
+  const page = await dbService.getPaginatedCommentsForPost(postId, 1, 20);
+  return (
+    <CommentSection
+      postId={postId}
+      initialComments={page.comments}
+      initialTotal={page.total}
+      initialHasMore={page.hasMore}
+    />
+  );
 }
 
 export default async function PostPage(props: PageProps<"/post/[id]">) {
@@ -222,6 +229,7 @@ export default async function PostPage(props: PageProps<"/post/[id]">) {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_20rem] gap-6 items-start">
         <div className="min-w-0 lg:col-start-1 lg:row-start-1">
           <PostMediaViewer
+            postId={post.id}
             title={post.title}
             thumbnailUrl={post.thumbnailUrl}
             images={post.images || []}

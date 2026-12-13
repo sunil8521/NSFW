@@ -6,6 +6,7 @@ export interface VideoLink {
 
 export interface PostStats {
   views: number;
+  plays?: number;
   likes: number;
   comments: number;
   photoCount: number;

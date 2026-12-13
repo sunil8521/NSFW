@@ -3,17 +3,24 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useQuery } from "@tanstack/react-query";
-import { adminStatsQuery, adminPostsQuery } from "@/lib/queries/admin";
+import {
+  adminStatsQuery,
+  adminPaginatedPostsQuery,
+  adminAuditLogsQuery,
+} from "@/lib/queries/admin";
 import { getSafeImageUrl } from "@/lib/utils";
 import {
   Film,
   Eye,
+  Play,
   Heart,
   MessageSquare,
   Users,
+  Flag,
   Plus,
   ArrowUpRight,
   TrendingUp,
+  History,
 } from "lucide-react";
 import type { AuthSession } from "@/lib/auth/dal";
 import { formatViews, formatDate } from "@/lib/utils";
@@ -24,8 +31,11 @@ export default function AdminDashboardClient({
   session: AuthSession;
 }) {
   const { data: stats } = useQuery(adminStatsQuery);
-  const { data: allPosts = [] } = useQuery(adminPostsQuery);
-  const recentPosts = allPosts.slice(0, 6);
+  const { data: recentPage } = useQuery(
+    adminPaginatedPostsQuery({ page: 1, pageSize: 6 }),
+  );
+  const { data: auditLogs = [] } = useQuery(adminAuditLogsQuery);
+  const recentPosts = recentPage?.posts || [];
 
   const statCards = [
     {
@@ -39,10 +49,30 @@ export default function AdminDashboardClient({
     {
       label: "Total Views",
       value: formatViews(stats?.totalViews ?? 0),
+      sub: `24h: ${formatViews(stats?.viewsToday ?? 0)} · 7d: ${formatViews(stats?.views7d ?? 0)} · 30d: ${formatViews(stats?.views30d ?? 0)}`,
       icon: Eye,
       color: "text-indigo-400",
       bgColor: "bg-indigo-500/10",
       borderColor: "border-indigo-500/20",
+    },
+    {
+      label: "Video Plays",
+      value: formatViews(stats?.totalPlays ?? 0),
+      sub: `24h: ${formatViews(stats?.playsToday ?? 0)} · 7d: ${formatViews(stats?.plays7d ?? 0)}`,
+      icon: Play,
+      color: "text-cyan-400",
+      bgColor: "bg-cyan-500/10",
+      borderColor: "border-cyan-500/20",
+    },
+    {
+      label: "Open Reports",
+      value: (stats?.openReports ?? 0).toLocaleString(),
+      href: "/admin/reports",
+      icon: Flag,
+      color: (stats?.openReports ?? 0) > 0 ? "text-rose-400" : "text-zinc-400",
+      bgColor: (stats?.openReports ?? 0) > 0 ? "bg-rose-500/15" : "bg-zinc-500/10",
+      borderColor:
+        (stats?.openReports ?? 0) > 0 ? "border-rose-500/35" : "border-zinc-500/20",
     },
     {
       label: "Total Likes",
@@ -63,6 +93,7 @@ export default function AdminDashboardClient({
     {
       label: "Active Users",
       value: (stats?.totalUsers ?? 0).toLocaleString(),
+      href: "/admin/users",
       icon: Users,
       color: "text-emerald-400",
       bgColor: "bg-emerald-500/10",
@@ -107,13 +138,14 @@ export default function AdminDashboardClient({
       </div>
 
       {/* Metrics Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {statCards.map((card) => {
           const Icon = card.icon;
-          return (
+          const cardBody = (
             <div
-              key={card.label}
-              className={`p-4 rounded-2xl bg-[#111] border ${card.borderColor} space-y-3`}
+              className={`p-4 rounded-2xl bg-[#111] border ${card.borderColor} space-y-2.5 h-full transition-colors ${
+                card.href ? "hover:bg-[#151515]" : ""
+              }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs text-zinc-400 font-medium truncate">
@@ -128,7 +160,20 @@ export default function AdminDashboardClient({
               <div className="text-xl font-bold text-white font-display tracking-tight">
                 {card.value}
               </div>
+              {card.sub && (
+                <p className="text-[10px] font-mono text-zinc-500 truncate">
+                  {card.sub}
+                </p>
+              )}
             </div>
+          );
+
+          return card.href ? (
+            <Link key={card.label} href={card.href} className="block">
+              {cardBody}
+            </Link>
+          ) : (
+            <div key={card.label}>{cardBody}</div>
           );
         })}
       </div>
@@ -239,6 +284,39 @@ export default function AdminDashboardClient({
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Audit Activity */}
+      <div className="p-6 rounded-2xl bg-[#111] border border-[#222] space-y-4">
+        <div className="flex items-center gap-2">
+          <History className="w-4 h-4 text-accent" />
+          <h2 className="text-sm font-semibold text-zinc-200 uppercase tracking-wider font-display">
+            Recent Admin Activity
+          </h2>
+        </div>
+        <div className="divide-y divide-[#1b1b1b] text-xs">
+          {auditLogs.map((log) => (
+            <div
+              key={log.id}
+              className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-2 py-0.5 rounded bg-[#1b1b1b] border border-[#2a2a2a] text-[10px] font-mono text-zinc-300 shrink-0">
+                  {log.action}
+                </span>
+                <span className="text-zinc-300 truncate">{log.summary}</span>
+              </div>
+              <span className="text-[11px] text-zinc-500 font-mono shrink-0">
+                {log.actorEmail} · {formatDate(log.createdAt)}
+              </span>
+            </div>
+          ))}
+          {auditLogs.length === 0 && (
+            <p className="py-4 text-center text-zinc-500">
+              No administrative actions logged yet.
+            </p>
+          )}
         </div>
       </div>
     </div>

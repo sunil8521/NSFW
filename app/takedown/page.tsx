@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FaShieldHalved, FaEnvelope, FaChevronRight, FaHouse } from "react-icons/fa6";
 import type { Metadata } from "next";
+import ComplianceTicketForm from "@/components/ComplianceTicketForm";
 
 export const metadata: Metadata = {
   title: "Content Removal / Takedown Request — Desi Hot Pic",
@@ -81,6 +82,8 @@ export default function TakedownPage() {
             </a>
           </div>
         </div>
+
+        <ComplianceTicketForm targetType="takedown" />
 
         <p className="text-xs text-zinc-400 leading-relaxed italic border-t border-[#1f1f1f] pt-4">
           We will review valid requests and respond within a reasonable time. We take

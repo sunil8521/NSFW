@@ -11,6 +11,7 @@ export interface SessionUser {
   email: string;
   image?: string | null;
   u?: number;
+  banned?: boolean;
 }
 
 export interface AuthSession {
@@ -41,7 +42,7 @@ export const getOptionalSession = cache(async (): Promise<AuthSession | null> =>
 export const verifySession = cache(async (): Promise<AuthSession> => {
   const session = await getOptionalSession();
 
-  if (!session?.user) {
+  if (!session?.user || session.user.banned) {
     redirect("/sign-in");
   }
 
@@ -69,8 +70,8 @@ export const requireAdmin = cache(async (): Promise<AuthSession> => {
     }
   }
 
-  if (userU !== 1) {
-    // Standard user (u: 0) is forbidden from admin panel
+  if (session.user.banned || userU !== 1) {
+    // Standard or banned user is forbidden from admin panel
     redirect("/");
   }
 

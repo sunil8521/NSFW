@@ -31,6 +31,7 @@ const VideoLinkSchema = new Schema(
 const PostStatsSchema = new Schema(
   {
     views: { type: Number, default: 0 },
+    plays: { type: Number, default: 0 },
     likes: { type: Number, default: 0 },
     comments: { type: Number, default: 0 },
     photoCount: { type: Number, default: 0 },
@@ -82,11 +83,11 @@ PostSchema.virtual("saves", {
   foreignField: "post",
 });
 
-PostSchema.index({ category: 1 });
-PostSchema.index({ tags: 1 });
+PostSchema.index({ category: 1, uploadDate: -1 });
+PostSchema.index({ tags: 1, uploadDate: -1 });
 PostSchema.index({ uploaderUser: 1 });
-PostSchema.index({ "stats.views": -1 });
-PostSchema.index({ "stats.likes": -1 });
+PostSchema.index({ "stats.views": -1, uploadDate: -1 });
+PostSchema.index({ "stats.likes": -1, uploadDate: -1 });
 PostSchema.index({ uploadDate: -1 });
 PostSchema.index({ title: "text", tags: "text", description: "text", category: "text" });
 

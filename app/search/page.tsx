@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { getPaginatedSearchPosts } from "@/lib/data";
 import ContentGrid from "@/components/ContentGrid";
 import SearchBar from "@/components/SearchBar";
@@ -57,6 +58,7 @@ async function SearchResults({
   const currentPage = Math.max(1, parseInt(pageParam, 10) || 1);
   const pageSize = 12;
 
+  await connection();
   const { posts, totalPages, total } = await getPaginatedSearchPosts(
     query,
     currentPage,

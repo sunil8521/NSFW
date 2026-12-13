@@ -156,8 +156,22 @@ export async function uploadVideoWithTracking({
   await connectMongoose();
 
   let job: VideoUploadJobDocument | null = null;
-  if (jobId && /^[0-9a-fA-F]{24}$/.test(jobId)) {
+  if (jobId) {
+    if (!/^[0-9a-fA-F]{24}$/.test(jobId)) {
+      throw new VideoUploadError(
+        "Invalid retry job identifier.",
+        VIDEO_ERRORS.INVALID_FILE,
+        false,
+      );
+    }
     job = await VideoUploadJobModel.findById(jobId);
+    if (!job) {
+      throw new VideoUploadError(
+        "Upload job was not found or expired.",
+        VIDEO_ERRORS.INVALID_FILE,
+        false,
+      );
+    }
   }
 
   try {
@@ -189,23 +203,46 @@ export async function uploadVideoWithTracking({
       });
       job = created;
     } else {
-      job.status = "retrying";
-      job.attempts = (job.attempts ?? 1) + 1;
-      job.errorCode = undefined;
-      job.errorMessage = undefined;
-      job.updatedAt = new Date();
-      await VideoUploadJobModel.updateOne(
-        { _id: job._id },
+      if (job.sha256 !== sha256) {
+        throw new VideoUploadError(
+          "Selected file does not match the original failed upload job.",
+          VIDEO_ERRORS.INVALID_FILE,
+          false,
+        );
+      }
+
+      if (job.status === "complete" && job.publishedVideo) {
+        const savedVideo = await persistPublishedVideo(job);
+        return { savedVideo, jobId: job._id.toString() };
+      }
+
+      const lockedJob = await VideoUploadJobModel.findOneAndUpdate(
+        {
+          _id: job._id,
+          sha256,
+          status: { $in: ["failed", "pending"] },
+        },
         {
           $set: {
             status: "retrying",
-            attempts: job.attempts,
             errorCode: undefined,
             errorMessage: undefined,
+            retryable: false,
             updatedAt: new Date(),
           },
+          $inc: { attempts: 1 },
         },
+        { new: true },
       );
+
+      if (!lockedJob) {
+        throw new VideoUploadError(
+          "This upload job is already running or finalized.",
+          VIDEO_ERRORS.TRANSFER_FAILED,
+          false,
+        );
+      }
+      job = lockedJob;
     }
 
     const activeJobId = job._id.toString();
@@ -295,11 +332,21 @@ export async function uploadVideoWithTracking({
       { $set: { status: "verifying", updatedAt: new Date() } },
     );
 
-    // Lightweight non-blocking host verification (rejects blocked/invalid files, tolerates async transcoding)
-    const [stInfo, vdInfo] = await Promise.all([
-      getStreamtapeFileInfo(job.streamtape!.fileId).catch(() => null),
-      getVidaraVideoInfo(job.vidara!.filecode).catch(() => null),
+    const [stCheck, vdCheck] = await Promise.allSettled([
+      getStreamtapeFileInfo(job.streamtape!.fileId),
+      getVidaraVideoInfo(job.vidara!.filecode),
     ]);
+
+    if (stCheck.status === "rejected" && vdCheck.status === "rejected") {
+      throw new VideoUploadError(
+        "Unable to verify uploaded video on either Streamtape or Vidara.",
+        VIDEO_ERRORS.VERIFICATION_FAILED,
+        true,
+      );
+    }
+
+    const stInfo = stCheck.status === "fulfilled" ? stCheck.value : null;
+    const vdInfo = vdCheck.status === "fulfilled" ? vdCheck.value : null;
 
     if (stInfo && typeof stInfo.status === "number" && stInfo.status >= 400) {
       throw new VideoUploadError(

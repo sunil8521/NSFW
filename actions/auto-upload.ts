@@ -4,6 +4,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import dns from "node:dns";
 import { requireAdmin } from "@/lib/auth/dal";
 import { dbService } from "@/lib/db";
+import { recordAdminAuditLog } from "@/lib/db-helpers";
 import { sanitizeVideoError } from "@/services/video/errors";
 import { deleteStreamtapeFile } from "@/services/video/streamtape.service";
 import { deleteVidaraFile } from "@/services/video/vidara.service";
@@ -17,7 +18,7 @@ export async function deleteUploadedVideoAction(
   id: string,
   deleteFromHosts = true,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireAdmin();
+  const session = await requireAdmin();
 
   if (!id) {
     return { success: false, error: "Missing video id" };
@@ -25,6 +26,24 @@ export async function deleteUploadedVideoAction(
 
   try {
     const video = await dbService.getUploadedVideoById(id);
+
+    if (video) {
+      const candidateUrls = [
+        video.streamtape?.embedUrl,
+        video.streamtape?.watchUrl,
+        video.vidara?.embedUrl,
+        video.vidara?.watchUrl,
+      ].filter((u): u is string => Boolean(u));
+
+      const inUse = await dbService.isVideoReferencedByAnyPost(candidateUrls);
+      if (inUse) {
+        return {
+          success: false,
+          error:
+            "Cannot delete this video because it is still used in one or more published posts.",
+        };
+      }
+    }
 
     if (deleteFromHosts && video) {
       const fallback: { success: boolean; error?: string } = { success: true };
@@ -48,7 +67,19 @@ export async function deleteUploadedVideoAction(
 
     const deleted = await dbService.deleteUploadedVideo(id);
 
+    if (deleted) {
+      await recordAdminAuditLog({
+        actorId: session.user.id,
+        actorEmail: session.user.email,
+        action: "video.delete",
+        targetType: "video",
+        targetId: id,
+        summary: `Deleted uploaded video "${video?.title || id}"`,
+      });
+    }
+
     updateTag("admin-videos");
+    updateTag("admin-audit");
     revalidatePath("/admin/posts/new");
 
     return { success: deleted };

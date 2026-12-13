@@ -108,7 +108,7 @@ export function curlMultipartUpload<T = Record<string, unknown>>({
       "--connect-timeout",
       "15",
       "--max-time",
-      "600",
+      "240",
       "-X",
       "POST",
       ...fieldArgs,

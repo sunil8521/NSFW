@@ -19,15 +19,24 @@ export const VIDEO_ERRORS: Record<VideoErrorCode, VideoErrorCode> = {
 };
 
 export class VideoUploadError extends Error {
+  code: VideoErrorCode;
+  retryable: boolean;
+  statusCode?: number;
+  provider?: VideoProviderName;
+
   constructor(
     message: string,
-    public code: VideoErrorCode,
-    public retryable = false,
-    public statusCode?: number,
-    public provider?: VideoProviderName,
+    code: VideoErrorCode,
+    retryable = false,
+    statusCode?: number,
+    provider?: VideoProviderName,
   ) {
     super(message);
     this.name = "VideoUploadError";
+    this.code = code;
+    this.retryable = retryable;
+    this.statusCode = statusCode;
+    this.provider = provider;
   }
 }
 

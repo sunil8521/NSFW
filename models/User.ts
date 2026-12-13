@@ -7,6 +7,8 @@ export interface UserDocument {
   image?: string | null;
   emailVerified?: boolean;
   u?: number;
+  banned?: boolean;
+  banReason?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -18,6 +20,8 @@ const UserSchema = new Schema<UserDocument>(
     image: { type: String, default: null },
     emailVerified: { type: Boolean, default: false },
     u: { type: Number, default: 0 },
+    banned: { type: Boolean, default: false },
+    banReason: { type: String, default: null },
   },
   {
     collection: "user",

@@ -19,15 +19,24 @@ export const UPLOAD_ERRORS: Record<UploadErrorCode, UploadErrorCode> = {
 };
 
 export class ImageUploadError extends Error {
+  code: UploadErrorCode;
+  retryable: boolean;
+  statusCode?: number;
+  retryAfterSec?: number;
+
   constructor(
     message: string,
-    public code: UploadErrorCode,
-    public retryable = false,
-    public statusCode?: number,
-    public retryAfterSec?: number,
+    code: UploadErrorCode,
+    retryable = false,
+    statusCode?: number,
+    retryAfterSec?: number,
   ) {
     super(message);
     this.name = "ImageUploadError";
+    this.code = code;
+    this.retryable = retryable;
+    this.statusCode = statusCode;
+    this.retryAfterSec = retryAfterSec;
   }
 }
 

@@ -22,6 +22,11 @@ export const auth = betterAuth({
         defaultValue: 0,
         input: false,
       },
+      banned: {
+        type: "boolean",
+        defaultValue: false,
+        input: false,
+      },
     },
   },
   advanced: {

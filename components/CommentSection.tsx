@@ -9,19 +9,30 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { postCommentsQuery } from "@/lib/queries/interactions";
 import { authClient } from "@/lib/auth-client";
 import { formatDate } from "@/lib/utils";
-import { FaComment, FaTrash, FaPaperPlane } from "react-icons/fa6";
+import { FaComment, FaTrash, FaPaperPlane, FaFlag } from "react-icons/fa6";
 import { FcGoogle } from "react-icons/fc";
-import { addCommentAction, deleteCommentAction } from "@/actions/comments";
+import {
+  addCommentAction,
+  deleteCommentAction,
+  getCommentsPageAction,
+} from "@/actions/comments";
+import { submitReportAction } from "@/actions/reports";
 import type { CommentItem } from "@/lib/db";
+
+const MAX_COMMENT_LENGTH = 1000;
 
 interface CommentSectionProps {
   postId: string;
   initialComments?: CommentItem[];
+  initialTotal?: number;
+  initialHasMore?: boolean;
 }
 
 export default function CommentSection({
   postId,
   initialComments = [],
+  initialTotal,
+  initialHasMore = false,
 }: CommentSectionProps) {
   const pathname = usePathname();
   const queryClient = useQueryClient();
@@ -29,11 +40,23 @@ export default function CommentSection({
 
   const [content, setContent] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [extraComments, setExtraComments] = useState<CommentItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(initialTotal ?? initialComments.length);
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reportedIds, setReportedIds] = useState<Record<string, string>>({});
 
-  const { data: comments = initialComments } = useQuery({
+  const { data: topComments = initialComments } = useQuery({
     ...postCommentsQuery(postId),
     initialData: initialComments,
   });
+
+  const seenIds = new Set(topComments.map((c) => c.id));
+  const comments = [
+    ...topComments,
+    ...extraComments.filter((c) => !seenIds.has(c.id)),
+  ];
 
   const addCommentMutation = useMutation({
     mutationFn: (text: string) => addCommentAction(postId, text),
@@ -64,10 +87,14 @@ export default function CommentSection({
       }
       setErrorMessage(err?.message || "Failed to post comment.");
     },
-    onSuccess: (res) => {
+    onSuccess: (res, _text, context) => {
       if (res.success) {
         setContent("");
+        setTotalCount((c) => c + 1);
       } else {
+        if (context?.previousComments) {
+          queryClient.setQueryData(["comments", postId], context.previousComments);
+        }
         setErrorMessage(res.error || "Failed to post comment.");
       }
     },
@@ -88,21 +115,61 @@ export default function CommentSection({
 
       return { previousComments };
     },
+    onSuccess: (res, commentId, context) => {
+      if (res.success) {
+        setExtraComments((prev) => prev.filter((c) => c.id !== commentId));
+        setTotalCount((c) => Math.max(0, c - 1));
+      } else if (context?.previousComments) {
+        queryClient.setQueryData(["comments", postId], context.previousComments);
+        setErrorMessage(res.error || "Could not delete comment.");
+      }
+    },
     onError: (err: any, _, context) => {
       if (context?.previousComments) {
         queryClient.setQueryData(["comments", postId], context.previousComments);
       }
-      alert(err?.message || "Error deleting comment");
+      setErrorMessage(err?.message || "Error deleting comment");
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["comments", postId] });
     },
   });
 
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const res = await getCommentsPageAction(postId, nextPage);
+      setExtraComments((prev) => [...prev, ...res.comments]);
+      setPage(nextPage);
+      setTotalCount(res.total);
+      setHasMore(res.hasMore);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleReportComment = async (commentId: string) => {
+    if (reportedIds[commentId]) return;
+    const res = await submitReportAction({
+      targetType: "comment",
+      postId,
+      commentId,
+      reason: "Abusive or spam comment",
+    });
+    setReportedIds((prev) => ({
+      ...prev,
+      [commentId]: res.success ? "Reported" : res.error || "Failed",
+    }));
+  };
+
   const handlePostComment = (e: React.FormEvent) => {
     e.preventDefault();
     const text = content.trim();
-    if (!text || addCommentMutation.isPending) return;
+    if (!text || text.length > MAX_COMMENT_LENGTH || addCommentMutation.isPending) {
+      return;
+    }
     setErrorMessage(null);
     addCommentMutation.mutate(text);
   };
@@ -117,7 +184,7 @@ export default function CommentSection({
       <div className="flex items-center justify-between">
         <h3 className="text-base font-bold uppercase tracking-wider text-white font-display flex items-center gap-2">
           <FaComment className="w-4 h-4 text-accent" />
-          <span>Comments ({comments.length})</span>
+          <span>Comments ({Math.max(totalCount, comments.length)})</span>
         </h3>
       </div>
 
@@ -145,13 +212,21 @@ export default function CommentSection({
               <textarea
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
+                maxLength={MAX_COMMENT_LENGTH}
                 placeholder="Leave a comment..."
                 rows={3}
                 className="w-full p-3 text-xs bg-[#141414] border border-[#2a2a2a] rounded-xl text-white placeholder:text-[#666] focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/40 resize-none transition-all"
               />
-              {errorMessage && (
-                <p className="mt-1 text-xs text-rose-400">{errorMessage}</p>
-              )}
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <div>
+                  {errorMessage && (
+                    <p className="text-xs text-rose-400">{errorMessage}</p>
+                  )}
+                </div>
+                <span className="text-[10px] font-mono text-zinc-500">
+                  {content.length}/{MAX_COMMENT_LENGTH}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -225,15 +300,35 @@ export default function CommentSection({
                     </span>
                   </div>
 
-                  {isAuthor && (
-                    <button
-                      onClick={() => handleDelete(comment.id)}
-                      className="p-1 text-[#666] hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
-                      title="Delete comment"
-                    >
-                      <FaTrash className="w-3 h-3" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {!isAuthor && (
+                      reportedIds[comment.id] ? (
+                        <span className="text-[10px] text-zinc-400 px-1.5 py-0.5 rounded bg-white/5">
+                          {reportedIds[comment.id]}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleReportComment(comment.id)}
+                          className="p-1 text-[#666] hover:text-amber-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-all cursor-pointer"
+                          title="Report comment"
+                          aria-label="Report comment"
+                        >
+                          <FaFlag className="w-2.5 h-2.5" />
+                        </button>
+                      )
+                    )}
+                    {isAuthor && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(comment.id)}
+                        className="p-1 text-[#666] hover:text-rose-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-all cursor-pointer"
+                        title="Delete comment"
+                      >
+                        <FaTrash className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <p className="text-xs text-[#d4d4d4] leading-relaxed pl-8">
@@ -244,6 +339,19 @@ export default function CommentSection({
           })}
         </AnimatePresence>
       </div>
+
+      {hasMore && (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={handleLoadMore}
+            disabled={loadingMore}
+            className="px-4 py-2 rounded-xl bg-[#161616] hover:bg-[#1e1e1e] border border-[#2c2c2c] text-xs font-semibold text-zinc-300 hover:text-white transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {loadingMore ? "Loading comments..." : "Load more comments"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -99,7 +99,9 @@ export default function PostForm({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminPostsQuery.queryKey });
+      queryClient.invalidateQueries({ queryKey: ["admin", "posts-page"] });
       queryClient.invalidateQueries({ queryKey: adminStatsQuery.queryKey });
+      queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
       queryClient.invalidateQueries({ queryKey: adminVideosQuery.queryKey });
       queryClient.invalidateQueries({ queryKey: adminImagesQuery.queryKey });
       router.push("/admin/posts");

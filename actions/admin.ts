@@ -3,8 +3,12 @@
 import { revalidatePath, updateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/dal";
 import { dbService } from "@/lib/db";
+import { recordAdminAuditLog } from "@/lib/db-helpers";
+import {
+  isSafeHttpsUrl,
+  validatePostPayload,
+} from "@/lib/validation";
 import { resolveVideoThumbnailUrl } from "@/lib/video-thumbnail";
-import type { VideoLink } from "@/types/post";
 
 export interface AdminPostInput {
   title: string;
@@ -22,15 +26,6 @@ export interface AdminPostInput {
   uploadDate?: string;
 }
 
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .slice(0, 50);
-}
-
 // ─── ADMIN DATA FETCHING ACTIONS (FOR TANSTACK QUERY) ─────────
 export async function getAdminStatsAction() {
   await requireAdmin();
@@ -40,6 +35,21 @@ export async function getAdminStatsAction() {
 export async function getAdminPostsAction() {
   await requireAdmin();
   return dbService.getAllPosts();
+}
+
+export async function getPaginatedAdminPostsAction(params: {
+  page?: number;
+  pageSize?: number;
+  query?: string;
+  category?: string;
+} = {}) {
+  await requireAdmin();
+  return dbService.getPaginatedAdminPosts(params);
+}
+
+export async function getRecentAuditLogsAction(limit = 12) {
+  await requireAdmin();
+  return dbService.getRecentAuditLogs(limit);
 }
 
 export async function getAdminVideosAction() {
@@ -53,57 +63,18 @@ export async function getAdminImagesAction() {
 }
 
 async function validateAndNormalizePostInput(input: AdminPostInput) {
-  const title = input.title?.trim();
-  if (!title) {
-    throw new Error("Title is required");
-  }
-
-  const category = input.category?.trim();
-  if (!category) {
-    throw new Error("Category is required");
-  }
-
-  const validTags = (input.tags || [])
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-  if (validTags.length === 0) {
-    throw new Error("At least 1 tag is required");
-  }
-  if (validTags.length > 7) {
-    throw new Error("Maximum 7 tags are allowed");
-  }
-
-  const rawImages = (input.imageLinks || [])
-    .map((url) => url.trim())
-    .filter((url) => url.length > 0);
-  const validVideoLinks: VideoLink[] = (input.videoLinks || [])
-    .filter((v) => v.url && v.url.trim().length > 0)
-    .map((v, i) => ({
-      label: v.label?.trim() || `Server ${i + 1}`,
-      url: v.url.trim(),
-      provider: v.provider?.trim() || "streamtape",
-    }));
-
-  if (rawImages.length === 0 && validVideoLinks.length === 0) {
-    throw new Error("Please provide at least one image or video");
-  }
+  const { explicitThumbnail, ...normalized } = validatePostPayload(input);
 
   // Thumbnail priority: explicit user choice -> 1st gallery image -> video host splash frame
-  const explicitThumbnail = input.thumbnailUrl?.trim() || "";
-  let thumbnailUrl = explicitThumbnail || rawImages[0] || "";
-  if (!thumbnailUrl && validVideoLinks.length > 0) {
-    thumbnailUrl = await resolveVideoThumbnailUrl(validVideoLinks);
+  let thumbnailUrl = explicitThumbnail || normalized.images[0] || "";
+  if (!thumbnailUrl && normalized.videoLinks.length > 0) {
+    const resolved = await resolveVideoThumbnailUrl(normalized.videoLinks);
+    thumbnailUrl = isSafeHttpsUrl(resolved) ? resolved : "";
   }
 
   return {
-    title,
-    slug: slugify(title),
-    description: input.description?.trim() || "",
-    category,
-    tags: validTags,
+    ...normalized,
     thumbnailUrl,
-    images: rawImages,
-    videoLinks: validVideoLinks,
   };
 }
 
@@ -136,8 +107,18 @@ export async function createPostAction(input: AdminPostInput) {
   updateTag("posts");
   updateTag("admin-posts");
   updateTag("admin-stats");
+  updateTag("admin-audit");
   updateTag(`post:${created.id}`);
   updateTag(`category:${normalized.category}`);
+
+  await recordAdminAuditLog({
+    actorId: session.user.id,
+    actorEmail: session.user.email,
+    action: "post.create",
+    targetType: "post",
+    targetId: created.id,
+    summary: `Created post "${normalized.title}" (${normalized.category})`,
+  });
 
   revalidatePath("/");
   revalidatePath("/admin");
@@ -148,7 +129,7 @@ export async function createPostAction(input: AdminPostInput) {
 }
 
 export async function updatePostAction(id: string, input: AdminPostInput) {
-  await requireAdmin();
+  const session = await requireAdmin();
   const normalized = await validateAndNormalizePostInput(input);
 
   const updated = await dbService.updatePost(id, normalized);
@@ -161,8 +142,18 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
   updateTag("posts");
   updateTag("admin-posts");
   updateTag("admin-stats");
+  updateTag("admin-audit");
   updateTag(`post:${id}`);
   updateTag(`category:${normalized.category}`);
+
+  await recordAdminAuditLog({
+    actorId: session.user.id,
+    actorEmail: session.user.email,
+    action: "post.update",
+    targetType: "post",
+    targetId: id,
+    summary: `Updated post "${normalized.title}"`,
+  });
 
   revalidatePath("/");
   revalidatePath("/admin");
@@ -174,7 +165,7 @@ export async function updatePostAction(id: string, input: AdminPostInput) {
 }
 
 export async function deletePostAction(id: string) {
-  await requireAdmin();
+  const session = await requireAdmin();
 
   const success = await dbService.deletePost(id);
   if (!success) {
@@ -185,7 +176,17 @@ export async function deletePostAction(id: string) {
   updateTag("posts");
   updateTag("admin-posts");
   updateTag("admin-stats");
+  updateTag("admin-audit");
   updateTag(`post:${id}`);
+
+  await recordAdminAuditLog({
+    actorId: session.user.id,
+    actorEmail: session.user.email,
+    action: "post.delete",
+    targetType: "post",
+    targetId: id,
+    summary: `Deleted post ${id}`,
+  });
 
   revalidatePath("/");
   revalidatePath("/admin");

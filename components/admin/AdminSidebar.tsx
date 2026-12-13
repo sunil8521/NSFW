@@ -6,7 +6,10 @@ import { usePathname } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   adminStatsQuery,
-  adminPostsQuery,
+  adminPaginatedPostsQuery,
+  adminAuditLogsQuery,
+  adminReportsQuery,
+  adminUsersQuery,
   adminVideosQuery,
   adminImagesQuery,
 } from "@/lib/queries/admin";
@@ -14,6 +17,8 @@ import {
   LayoutDashboard,
   Film,
   PlusCircle,
+  Flag,
+  Users,
   ExternalLink,
   X,
 } from "lucide-react";
@@ -22,6 +27,8 @@ const NAV_ITEMS = [
   { name: "Dashboard", href: "/admin", icon: LayoutDashboard },
   { name: "All Posts", href: "/admin/posts", icon: Film },
   { name: "Upload Post", href: "/admin/posts/new", icon: PlusCircle },
+  { name: "Moderation", href: "/admin/reports", icon: Flag },
+  { name: "Users", href: "/admin/users", icon: Users },
 ];
 
 export default function AdminSidebar({
@@ -40,9 +47,14 @@ export default function AdminSidebar({
   const handlePrefetch = (href: string) => {
     if (href === "/admin") {
       queryClient.prefetchQuery(adminStatsQuery);
-      queryClient.prefetchQuery(adminPostsQuery);
+      queryClient.prefetchQuery(adminPaginatedPostsQuery({ page: 1, pageSize: 6 }));
+      queryClient.prefetchQuery(adminAuditLogsQuery);
     } else if (href === "/admin/posts") {
-      queryClient.prefetchQuery(adminPostsQuery);
+      queryClient.prefetchQuery(adminPaginatedPostsQuery({ page: 1, pageSize: 20 }));
+    } else if (href === "/admin/reports") {
+      queryClient.prefetchQuery(adminReportsQuery("open", 1));
+    } else if (href === "/admin/users") {
+      queryClient.prefetchQuery(adminUsersQuery({ page: 1, pageSize: 20 }));
     } else if (href === "/admin/posts/new") {
       queryClient.prefetchQuery(adminImagesQuery);
       queryClient.prefetchQuery(adminVideosQuery);

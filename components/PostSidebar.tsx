@@ -16,10 +16,22 @@ import {
 import { TagPill } from "./TagPill";
 import SaveButton from "./SaveButton";
 import LikeButton from "./LikeButton";
+import { submitReportAction } from "@/actions/reports";
+
+const POST_REPORT_REASONS = [
+  "Non-consensual or private content",
+  "Copyright / DMCA infringement",
+  "Underage or prohibited depiction",
+  "Spam / Broken media",
+] as const;
 
 export default function PostSidebar({ post }: { post: Post }) {
   const [copiedType, setCopiedType] = useState<"share" | "embed" | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<string>(POST_REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -67,8 +79,31 @@ export default function PostSidebar({ post }: { post: Post }) {
     }
   };
 
-  const handleReport = () => {
-    showToast("Report submitted for review");
+  const handleReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (reportSubmitting) return;
+    setReportSubmitting(true);
+    try {
+      const res = await submitReportAction({
+        targetType: "post",
+        postId: post.id,
+        reason: reportReason,
+        details: reportDetails.trim() || undefined,
+      });
+      if (!res.success) {
+        showToast(res.error || "Could not submit report");
+        return;
+      }
+      setReportOpen(false);
+      setReportDetails("");
+      showToast(
+        res.alreadyReported
+          ? "Report already logged for moderation review"
+          : "Report logged for moderation review",
+      );
+    } finally {
+      setReportSubmitting(false);
+    }
   };
 
   return (
@@ -170,10 +205,15 @@ export default function PostSidebar({ post }: { post: Post }) {
 
         <button
           type="button"
-          onClick={handleReport}
-          className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-[#1b1b1b] hover:bg-[#242424] text-zinc-300 hover:text-rose-400 border border-[#2c2c2c] flex items-center justify-center transition-colors cursor-pointer"
+          onClick={() => setReportOpen((v) => !v)}
+          className={`w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-[#1b1b1b] hover:bg-[#242424] border flex items-center justify-center transition-colors cursor-pointer ${
+            reportOpen
+              ? "text-rose-400 border-rose-500/40"
+              : "text-zinc-300 hover:text-rose-400 border-[#2c2c2c]"
+          }`}
           aria-label="Report"
           title="Report content"
+          aria-expanded={reportOpen}
         >
           <Flag className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
         </button>
@@ -192,6 +232,50 @@ export default function PostSidebar({ post }: { post: Post }) {
           )}
         </button>
       </div>
+
+      {reportOpen && (
+        <form
+          onSubmit={handleReport}
+          className="rounded-xl bg-[#171717] border border-[#2c2c2c] p-3.5 space-y-2.5"
+        >
+          <p className="text-xs font-semibold text-white">Report this post</p>
+          <select
+            value={reportReason}
+            onChange={(e) => setReportReason(e.target.value)}
+            className="w-full px-2.5 py-2 rounded-lg bg-[#0d0d0d] border border-[#2b2b2b] text-xs text-white focus:outline-none focus:border-accent"
+          >
+            {POST_REPORT_REASONS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={reportDetails}
+            onChange={(e) => setReportDetails(e.target.value)}
+            placeholder="Optional context..."
+            className="w-full px-2.5 py-2 rounded-lg bg-[#0d0d0d] border border-[#2b2b2b] text-xs text-white placeholder-[#525252] focus:outline-none focus:border-accent resize-none"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReportOpen(false)}
+              className="px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={reportSubmitting}
+              className="px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              {reportSubmitting ? "Submitting..." : "Submit Report"}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

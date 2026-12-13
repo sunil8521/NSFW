@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FaShieldHalved, FaEnvelope, FaChevronRight, FaHouse } from "react-icons/fa6";
 import type { Metadata } from "next";
+import ComplianceTicketForm from "@/components/ComplianceTicketForm";
 
 export const metadata: Metadata = {
   title: "DMCA Notice — Desi Hot Pic",
@@ -98,6 +99,8 @@ export default function DmcaPage() {
             </a>
           </div>
         </div>
+
+        <ComplianceTicketForm targetType="dmca" />
 
         <p className="text-xs text-zinc-400 leading-relaxed italic border-t border-[#1f1f1f] pt-4">
           We will respond promptly to valid DMCA notices. Upon receipt of a valid

@@ -24,6 +24,7 @@ interface HlsCustomPlayerProps {
   title: string;
   theaterMode?: boolean;
   onToggleTheater?: () => void;
+  onPlaybackStart?: () => void;
 }
 
 interface QualityLevel {
@@ -51,11 +52,17 @@ export default function HlsCustomPlayer({
   title,
   theaterMode = false,
   onToggleTheater,
+  onPlaybackStart,
 }: HlsCustomPlayerProps) {
   // DOM Refs (prevents high-frequency re-renders during playback & scrubbing)
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const hasReportedPlayRef = useRef(false);
+  const onPlaybackStartRef = useRef(onPlaybackStart);
+  useEffect(() => {
+    onPlaybackStartRef.current = onPlaybackStart;
+  }, [onPlaybackStart]);
 
   // High-frequency timeline refs (Direct DOM manipulation = 0 re-renders during playback!)
   const playedBarRef = useRef<HTMLDivElement>(null);
@@ -73,6 +80,7 @@ export default function HlsCustomPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   // HLS Quality levels
   const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([]);
@@ -196,7 +204,7 @@ export default function HlsCustomPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [src]);
+  }, [src, reloadTick]);
 
   // Handle Play / Pause
   const togglePlay = useCallback(() => {
@@ -423,7 +431,13 @@ export default function HlsCustomPlayer({
         playsInline
         preload="metadata"
         onClick={togglePlay}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          setIsPlaying(true);
+          if (!hasReportedPlayRef.current) {
+            hasReportedPlayRef.current = true;
+            onPlaybackStartRef.current?.();
+          }
+        }}
         onPause={() => setIsPlaying(false)}
         onTimeUpdate={updateTimelineUI}
         onDurationChange={updateTimelineUI}
@@ -448,12 +462,13 @@ export default function HlsCustomPlayer({
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 p-4 sm:p-6 text-center space-y-2.5 sm:space-y-3 z-30">
           <p className="text-xs sm:text-sm font-semibold text-rose-400">{error}</p>
           <button
+            type="button"
             onClick={() => {
-              if (videoRef.current) {
-                videoRef.current.load();
-              }
+              setError(null);
+              setIsBuffering(true);
+              setReloadTick((t) => t + 1);
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-accent text-white text-[11px] sm:text-xs font-bold hover:bg-accent-hover transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-accent text-white text-[11px] sm:text-xs font-bold hover:bg-accent-hover transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span>Reload Stream</span>

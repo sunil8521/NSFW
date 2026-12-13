@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import type { VideoLink } from "@/types/post";
@@ -15,6 +15,7 @@ const HlsCustomPlayer = dynamic(() => import("./HlsCustomPlayer"), {
 });
 
 interface VideoPlayerProps {
+  postId?: string;
   videoLinks: VideoLink[];
   title: string;
   poster?: string;
@@ -34,6 +35,7 @@ function isDirectVideoStream(url: string = ""): boolean {
 }
 
 export default function VideoPlayer({
+  postId,
   videoLinks,
   title,
   poster,
@@ -41,15 +43,36 @@ export default function VideoPlayer({
 }: VideoPlayerProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [hasStarted, setHasStarted] = useState(autoStart);
+  const playTrackedRef = useRef(false);
 
-  if (!videoLinks || videoLinks.length === 0) return null;
+  const notifyPlay = useCallback(() => {
+    if (!postId || playTrackedRef.current) return;
+    playTrackedRef.current = true;
+    fetch("/api/views", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ postId, kind: "play" }),
+      keepalive: true,
+    }).catch(() => {});
+  }, [postId]);
 
-  const activeLink = videoLinks[activeIndex] || videoLinks[0];
-  const isDirect = isDirectVideoStream(activeLink.url);
+  const activeLink = videoLinks?.[activeIndex] || videoLinks?.[0];
+  const isDirect = activeLink ? isDirectVideoStream(activeLink.url) : false;
+
+  useEffect(() => {
+    if (autoStart && hasStarted && !isDirect) {
+      notifyPlay();
+    }
+  }, [autoStart, hasStarted, isDirect, notifyPlay]);
+
+  if (!videoLinks || videoLinks.length === 0 || !activeLink) return null;
 
   const handleServerChange = (idx: number) => {
     setActiveIndex(idx);
     setHasStarted(true);
+    if (!isDirectVideoStream(videoLinks[idx]?.url || "")) {
+      notifyPlay();
+    }
   };
 
   return (
@@ -99,6 +122,7 @@ export default function VideoPlayer({
           src={activeLink.url}
           poster={poster}
           title={title}
+          onPlaybackStart={notifyPlay}
         />
       ) : (
         /* Third-Party Embed Player with Click-to-Play Poster Guard */
@@ -119,7 +143,10 @@ export default function VideoPlayer({
 
               <div className="relative z-10 space-y-2.5 sm:space-y-4 max-w-md">
                 <button
-                  onClick={() => setHasStarted(true)}
+                  onClick={() => {
+                    setHasStarted(true);
+                    notifyPlay();
+                  }}
                   className="w-11 h-11 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-accent hover:bg-accent-hover text-white flex items-center justify-center mx-auto shadow-xl shadow-accent/40 hover:scale-110 active:scale-95 transition-all cursor-pointer group"
                   aria-label="Start streaming video"
                 >

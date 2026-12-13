@@ -1,7 +1,9 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Space_Grotesk, Inter } from "next/font/google";
 import "./globals.css";
 import SiteLayout from "@/components/SiteLayout";
+import AgeGateServer from "@/components/AgeGateServer";
 import Providers from "@/app/providers";
 import { SITE_NAME, getSiteUrl } from "@/lib/seo";
 
@@ -92,7 +94,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col bg-[#0a0a0a] text-[#f5f5f5] font-body">
         <Providers>
-          <SiteLayout>{children}</SiteLayout>
+          <SiteLayout
+            ageGate={
+              <Suspense fallback={null}>
+                <AgeGateServer />
+              </Suspense>
+            }
+          >
+            {children}
+          </SiteLayout>
         </Providers>
       </body>
     </html>

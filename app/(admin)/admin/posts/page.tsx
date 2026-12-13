@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth/dal";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { getQueryClient } from "@/lib/query-client";
-import { adminPostsQuery } from "@/lib/queries/admin";
+import { adminPaginatedPostsQuery } from "@/lib/queries/admin";
 import PostsTable from "@/components/admin/PostsTable";
 import { AdminPostsTableSkeleton } from "@/components/ui/Skeleton";
 import type { Metadata } from "next";
@@ -23,7 +23,9 @@ export default function AdminPostsPage() {
 async function AdminPostsContent() {
   await requireAdmin();
   const queryClient = getQueryClient();
-  await queryClient.prefetchQuery(adminPostsQuery);
+  await queryClient.prefetchQuery(
+    adminPaginatedPostsQuery({ page: 1, pageSize: 20 }),
+  );
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>

@@ -45,16 +45,27 @@ export default function LikeButton({
 
       return { prevLikeData, prevLikes };
     },
-    onSuccess: (res) => {
+    onSuccess: (res, _vars, context) => {
       if (res.alreadyLiked) {
+        queryClient.setQueryData(["likes", postId], { liked: true });
+        if (typeof res.likes === "number" && res.likes > 0) {
+          setLikes(res.likes);
+        }
         showToast("You already liked this post");
       } else if (res.success) {
         if (typeof res.likes === "number") {
           setLikes(res.likes);
         }
         showToast("Post liked!");
-      } else if (res.message) {
-        showToast(res.message);
+      } else {
+        // Roll back optimistic state whenever server rejected the like
+        queryClient.setQueryData(["likes", postId], context?.prevLikeData ?? { liked: false });
+        if (typeof context?.prevLikes === "number") {
+          setLikes(context.prevLikes);
+        }
+        if (res.message) {
+          showToast(res.message);
+        }
       }
     },
     onError: (_, __, context) => {

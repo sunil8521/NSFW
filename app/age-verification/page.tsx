@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { FaShieldHalved, FaChevronRight, FaHouse } from "react-icons/fa6";
+import AgeGateOverlay from "@/components/AgeGateOverlay";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -64,6 +65,8 @@ export default function AgeVerificationPage() {
           If you are under 18 or do not wish to view adult content, please leave this
           website immediately.
         </div>
+
+        <AgeGateOverlay inline />
       </div>
     </div>
   );

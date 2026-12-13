@@ -28,6 +28,13 @@ export interface UploadFileInput {
   userId?: string;
 }
 
+export type BatchUploadItem =
+  | UploadFileInput
+  | {
+      originalName: string;
+      load: () => Promise<UploadFileInput>;
+    };
+
 async function markJobFailed(
   jobId: Types.ObjectId,
   err: ImageUploadError,
@@ -157,15 +164,20 @@ async function processSingleFileUpload(
 }
 
 export async function uploadImagesBatch(
-  files: UploadFileInput[],
+  files: BatchUploadItem[],
+  concurrency = 3,
 ): Promise<NonNullable<ImageBatchUploadResponse["data"]>> {
   const results: ImageUploadResultItem[] = [];
   const failures: ImageUploadFailureItem[] = [];
+  let cursor = 0;
 
-  await Promise.all(
-    files.map(async (file) => {
+  async function worker() {
+    while (cursor < files.length) {
+      const idx = cursor++;
+      const item = files[idx];
       try {
-        const result = await processSingleFileUpload(file);
+        const resolved = "load" in item ? await item.load() : item;
+        const result = await processSingleFileUpload(resolved);
         results.push(result);
       } catch (err) {
         const typed = toFailureError(err) as ImageUploadError & {
@@ -173,7 +185,7 @@ export async function uploadImagesBatch(
         };
         failures.push({
           jobId: typed.jobId,
-          fileName: file.originalName,
+          fileName: item.originalName,
           status: "failed",
           error: {
             code: typed.code as UploadErrorCode,
@@ -182,26 +194,32 @@ export async function uploadImagesBatch(
           },
         });
       }
-    }),
-  );
+    }
+  }
+
+  const workerCount = Math.max(1, Math.min(concurrency, files.length));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   return { results, failures };
 }
 
 export async function verifyPendingJobs(
   jobIds: string[],
+  concurrency = 3,
 ): Promise<NonNullable<ImageBatchUploadResponse["data"]>> {
   await connectMongoose();
 
   const results: ImageUploadResultItem[] = [];
   const failures: ImageUploadFailureItem[] = [];
+  let cursor = 0;
 
-  await Promise.all(
-    jobIds.map(async (rawId) => {
-      if (!/^[0-9a-fA-F]{24}$/.test(rawId)) return;
+  async function worker() {
+    while (cursor < jobIds.length) {
+      const rawId = jobIds[cursor++];
+      if (!/^[0-9a-fA-F]{24}$/.test(rawId)) continue;
 
       const job = await ImageUploadJobModel.findById(rawId);
-      if (!job) return;
+      if (!job) continue;
 
       if (job.status === "complete" && job.publishedImage) {
         const existing = await UploadedImageModel.findById(job.publishedImage)
@@ -215,7 +233,7 @@ export async function verifyPendingJobs(
             image: existing,
             pageUrl: existing.pageUrl,
           });
-          return;
+          continue;
         }
       }
 
@@ -230,7 +248,7 @@ export async function verifyPendingJobs(
             retryable: job.retryable,
           },
         });
-        return;
+        continue;
       }
 
       try {
@@ -260,8 +278,11 @@ export async function verifyPendingJobs(
           },
         });
       }
-    }),
-  );
+    }
+  }
+
+  const workerCount = Math.max(1, Math.min(concurrency, jobIds.length));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   return { results, failures };
 }
